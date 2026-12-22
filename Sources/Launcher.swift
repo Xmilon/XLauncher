@@ -38,6 +38,9 @@ struct JITProblem: Identifiable {
     /// Waits for a yes before closing the apps kept open.
     var closesOthers: IPAApp?
     let signing = SigningInfo.current()
+    private var updatesApps = false
+    /// Tapped while an app was being updated.
+    private var opensNext: IPAApp?
     private var widgetData: WidgetData?
     private var widgetListener: NWListener?
     private var widgetIcons: [String: Data] = [:]
@@ -62,6 +65,7 @@ struct JITProblem: Identifiable {
         // Left over from a JIT app that ended before it could turn Mobile Data on again.
         if let made = try? JIT.mobileDataOff.resourceValues(forKeys: [.creationDateKey]).creationDate, made < .now - 60 { JIT.turnOnMobileData() }
         await installBundledApps()
+        await updateApps()
         let dropped = DebugMode.droppedApps()
         guard busy == nil, hasCertificate, !dropped.isEmpty else { return }
         let opens = DebugMode.takeOpenRequest()
@@ -87,6 +91,55 @@ struct JITProblem: Identifiable {
             if known == nil, apps.contains(where: { $0.name == ipa.deletingPathExtension().lastPathComponent }) { continue }
             await install(ipa)
         }
+    }
+
+    /// Installs newer versions of installed apps from the folder picked in Settings. New apps there are left to the user.
+    func updateApps() async {
+        guard busy == nil, !updatesApps, hasCertificate,
+              let folder = AppUpdates.folder(UserDefaults.standard.data(forKey: AppUpdates.folderKey)) else { return }
+        updatesApps = true
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { folder.stopAccessingSecurityScopedResource() }
+            updatesApps = false
+            if let app = opensNext { opensNext = nil; open(app) }
+        }
+        for file in await Self.packages(in: folder) {
+            guard let app = apps.first(where: { $0.bundleID == file.bundleID }), !Switcher.shared.openIDs.contains(app.id) else { continue }
+            let old = Plist.read(app.bundle.appending(path: "Info.plist")) ?? [:]
+            let installed = Plist.read(app.bundle.appending(path: "LCAppInfo.plist"))?["installationDate"] as? Date
+            let new = ["CFBundleShortVersionString": file.version, "CFBundleVersion": file.build]
+            let stamp = "\(file.url.lastPathComponent) \(file.added.timeIntervalSince1970)"
+            let failed = UserDefaults.standard.stringArray(forKey: AppUpdates.failedKey) ?? []
+            guard AppUpdates.isUpdate(new, added: file.added, over: old, installed: installed), !failed.contains(stamp) else { continue }
+            guard busy == nil else { return } // an app is opening; the next time XLauncher comes to the front
+            if await install(file.url) == nil { UserDefaults.standard.set(failed + [stamp], forKey: AppUpdates.failedKey) } else {
+                update { $0.record(.updated, "Updated \(app.name) to \(file.version)") }
+            }
+        }
+    }
+
+    private struct Package: Sendable { let url: URL, bundleID: String, version: String, build: String, added: Date }
+
+    /// The .ipa files in a folder, last added first.
+    nonisolated private static func packages(in folder: URL) async -> [Package] {
+        await Task.detached {
+            let keys: Set<URLResourceKey> = [.contentModificationDateKey, .addedToDirectoryDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+            return files.filter { $0.pathExtension.lowercased() == "ipa" }.compactMap { file -> Package? in
+                guard let values = try? file.resourceValues(forKeys: keys) else { return nil }
+                if values.isUbiquitousItem == true, values.ubiquitousItemDownloadingStatus != .current { // still in iCloud: next time
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+                    return nil
+                }
+                guard let info = AppUpdates.info(of: file, inflate: { try ($0 as NSData).decompressed(using: .zlib) as Data }),
+                      let id = info["CFBundleIdentifier"] as? String else { return nil }
+                let added = max(values.contentModificationDate ?? .distantPast, values.addedToDirectoryDate ?? .distantPast)
+                return Package(url: file, bundleID: id, version: info["CFBundleShortVersionString"] as? String ?? "",
+                               build: info["CFBundleVersion"] as? String ?? "", added: added)
+            }
+            .sorted { $0.added > $1.added }
+        }.value
     }
 
     private func refresh() {
@@ -118,7 +171,10 @@ struct JITProblem: Identifiable {
     // MARK: Opening
 
     func open(_ app: IPAApp, withJIT: Bool = true) {
-        guard busy == nil else { return }
+        guard busy == nil else {
+            if updatesApps { opensNext = app }
+            return
+        }
         guard hasCertificate else { importsCertificate = true; return }
         // Opening the old way takes over XLauncher's process, and the open apps go with it.
         if !Switcher.isOn, !Switcher.shared.openIDs.isEmpty, !Switcher.shared.openIDs.contains(app.id), closesOthers?.id != app.id { closesOthers = app; return }

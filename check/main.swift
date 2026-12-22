@@ -91,6 +91,51 @@ await mustFail { _ = try await install(package("com.test.other", version: "1", e
 precondition(IPAApp.all(in: dir).count == 1)
 precondition(!IPAInstaller.isSafe("") && !IPAInstaller.isSafe(".hidden") && !IPAInstaller.isSafe("a/b") && IPAInstaller.isSafe("com.a-b.c_1"))
 
+// Finding updates: the version decides, then the build number, then which came later
+let installDay = Date(timeIntervalSince1970: 1_000_000)
+func newer(_ new: (String, String), _ old: (String, String), added: Date = installDay, installed: Date? = installDay) -> Bool {
+    func info(_ v: (String, String)) -> [String: Any] { ["CFBundleShortVersionString": v.0, "CFBundleVersion": v.1] }
+    return AppUpdates.isUpdate(info(new), added: added, over: info(old), installed: installed)
+}
+precondition(newer(("1.10", "1"), ("1.9", "5")) && !newer(("1.9", "9"), ("1.10", "1"), added: installDay + 1))
+precondition(newer(("1.0", "2"), ("1.0", "1")) && !newer(("1.0", "1"), ("1.0", "2"), added: installDay + 1))
+precondition(newer(("1.0", "1"), ("1.0", "1"), added: installDay + 1) && !newer(("1.0", "1"), ("1.0", "1")) && !newer(("1.0", "1"), ("1.0", "1"), added: installDay + 1, installed: nil))
+
+// Reading Info.plist out of an .ipa, stored and compressed, and never crashing on a broken one
+func python(_ code: String, _ arguments: [String]) throws {
+    let run = Process()
+    run.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    run.arguments = ["python3", "-I", "-c", code] + arguments
+    try run.run()
+    run.waitUntilExit()
+    precondition(run.terminationStatus == 0)
+}
+let packed = dir.appending(path: "packed"), unpacked = dir.appending(path: "unpacked")
+func inflate(_ data: Data) throws -> Data {
+    try data.write(to: packed)
+    try python("import sys,zlib; open(sys.argv[2],'wb').write(zlib.decompress(open(sys.argv[1],'rb').read(),-15))", [packed.path, unpacked.path])
+    return try Data(contentsOf: unpacked)
+}
+for method in ["0", "8"] {
+    let file = dir.appending(path: "update\(method).ipa")
+    try python("""
+        import sys,zipfile,plistlib
+        z=zipfile.ZipFile(sys.argv[1],'w',int(sys.argv[2])); z.comment=b'a comment'
+        z.writestr('Payload/A.app/PlugIns/B.appex/Info.plist',plistlib.dumps({'CFBundleIdentifier':'wrong'}))
+        z.writestr('Payload/A.app/Info.plist',plistlib.dumps({'CFBundleIdentifier':'com.test.app','CFBundleVersion':'7'}))
+        z.close()
+        """, [file.path, method])
+    precondition(AppUpdates.info(of: file, inflate: inflate)?["CFBundleIdentifier"] as? String == "com.test.app")
+    let whole = try Data(contentsOf: file)
+    for length in 0..<whole.count {
+        try whole.prefix(length).write(to: ipa)
+        // Without part of the comment, everything that matters is still there.
+        if length < whole.count - 9 { precondition(AppUpdates.info(of: ipa, inflate: { $0 }) == nil) }
+        try (whole.prefix(length) + Data([255]) + whole.dropFirst(length + 1)).write(to: ipa)
+        _ = AppUpdates.info(of: ipa, inflate: { $0 })
+    }
+}
+
 // Hidden and locked apps stay LiveContainer's business; data folders never point outside
 try app.set("isHidden", true)
 precondition(IPAApp.all(in: dir).isEmpty)

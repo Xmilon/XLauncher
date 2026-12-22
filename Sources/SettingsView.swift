@@ -1,11 +1,21 @@
 import SwiftUI
 
+extension AppUpdates {
+    /// The picked folder. iOS remembers the permission in the bookmark, across restarts.
+    static func folder(_ bookmark: Data?) -> URL? {
+        var stale = false
+        return bookmark.flatMap { try? URL(resolvingBookmarkData: $0, bookmarkDataIsStale: &stale) }
+    }
+}
+
 struct SettingsView: View {
     let launcher: Launcher
     @Binding var reminders: Bool
     @Binding var theme: ThemeColor
     @AppStorage("keepAppsOpen") private var keepAppsOpen = true
     @AppStorage("swipeForApps") private var swipeForApps = false
+    @AppStorage(AppUpdates.folderKey) private var updateFolder: Data?
+    @State private var picksFolder = false
     @State private var showsUpdater = false
 
     var body: some View {
@@ -15,6 +25,7 @@ struct SettingsView: View {
                     appearance
                     homeScreen
                     reminderSection
+                    appUpdates
                     running
                     developerSection
                     phone
@@ -66,6 +77,26 @@ struct SettingsView: View {
                     }
                 }
         } footer: { Text("3, 2 and 1 days before expiry. Open XLauncher once after renewing to move the reminders.") }
+    }
+
+    private var appUpdates: some View {
+        Section {
+            Button { picksFolder = true } label: {
+                LabeledContent { Text(AppUpdates.folder(updateFolder)?.lastPathComponent ?? "Off") } label: { Label("Update apps from", systemImage: "arrow.down.app") }
+            }
+            .fileImporter(isPresented: $picksFolder, allowedContentTypes: [.folder]) { result in
+                do {
+                    let folder = try result.get()
+                    let scoped = folder.startAccessingSecurityScopedResource()
+                    defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                    updateFolder = try folder.bookmarkData()
+                    Task { await launcher.updateApps() }
+                } catch { launcher.message = "Could not use this folder: \(error.localizedDescription)" }
+            }
+            if updateFolder != nil { Button("Turn off", role: .destructive) { updateFolder = nil } }
+        } footer: {
+            Text("Pick a folder, such as Downloads. When a newer .ipa of an app you have is in it, XLauncher installs it the next time you open it. The app keeps its data. Only pick a folder whose files you trust.")
+        }
     }
 
     private var running: some View {

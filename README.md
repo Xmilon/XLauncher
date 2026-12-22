@@ -22,6 +22,7 @@ Install `.ipa` files, run them full screen, give emulators JIT. No jailbreak, no
 A free Apple account lets you have three apps of your own on an iPhone. XLauncher is one of them, and runs all the others inside itself.
 
 - **Install** any `.ipa` with the + button. Update, back up and remove apps on the phone
+- **Updates your apps**: pick a folder such as Downloads in Settings, and a newer `.ipa` of an app you have installs itself the next time you open XLauncher. The app keeps its data
 - **Keep apps open** and switch between them in an overview. On iPhones with a Dynamic Island a small tab sits under it, on others a bar at the bottom. Or choose **Side swipe** in Settings to swipe in from the side, as on Android. Apps with JIT stay open too
 - **Dynamic Island**: when you leave XLauncher, a small Live Activity shows there. Other apps' activities, like Spotify's, stay visible
 - **Music keeps playing** when music apps are in the background. Games pause, as they would on their own
