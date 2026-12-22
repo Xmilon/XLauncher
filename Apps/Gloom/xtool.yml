@@ -1,0 +1,4 @@
+version: 1
+bundleID: com.xmilon.gloom
+infoPath: Info.plist
+iconPath: icon.png

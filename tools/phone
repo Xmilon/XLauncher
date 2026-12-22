@@ -1,0 +1,103 @@
+#!/bin/bash
+# Controls an iPhone over USB, or over Wi-Fi when it is not plugged in (after "pair"). Positions go from 0 0 (top left) to 1 1 (bottom right).
+#
+#   see                  every text on the screen with its position, to read instead of a picture
+#   tap TEXT             hold TEXT             (finds it, waits up to 4 seconds for it; "tap Apps #2" for the second one)
+#   until TEXT           waits up to 15 seconds for it. If a text is missing, the rest of the run does not happen.
+#
+#   tap X Y              double X Y            hold X Y [SECONDS]
+#   drag X Y X Y [SECONDS]                     move X Y X Y        (pick up first, like an icon)
+#   scroll up|down|left|right [SCREENS] [X Y]  flick up|down|left|right [X Y]
+#   pinch in|out [X Y]
+#   type TEXT            paste TEXT            key return|esc|cmd+a|...
+#   home  switcher  back  notifications  controls  lock  volume-up  volume-down
+#   open [BUNDLE_ID]     (XLauncher if left out)
+#   serve [--port 7310]  the live screen and touches for a browser or VS Code, until Ctrl+C: docs/device-protocol.md
+#   shot FILE.png|.jpg   still [SECONDS]       wait SECONDS        (still: until nothing moves)
+#   do "COMMAND" "COMMAND" ...                 several in a row, much faster; or - to read them from input
+#
+#   install FILE.ipa     XLauncher installs it the next time it opens
+#   log                  what the debugger said the last time an app opened with JIT
+#   signin               lets XLauncher renew itself with this PC's xtool sign-in, without your password (until it runs out)
+#   memory [SECONDS]     memory use of XLauncher and each app open in it (MB), measured for SECONDS (default 12); needs Developer on
+#
+# These work without debug mode:
+#   pair                 let XLauncher's JIT debugger talk to this iPhone, and this PC control it over Wi-Fi
+#   image                load Apple's developer image, which the rest needs (gone after a restart)
+#
+# install and log need Debug mode, in XLauncher under Settings > Developer tools. The rest controls the whole iPhone.
+#
+# Several programs (or agents) can use this at once: each run waits its turn, so put a whole check in one "do".
+# The first touch of a run closes an open menu, so open a menu and choose from it in the same "do".
+# Needs Rust to build tools/control the first time, and afcclient (libimobiledevice). Finding text needs tesseract.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+[[ $# -gt 0 ]] || { sed -n '2,/^# Needs Rust/p' "$0" | cut -c3-; exit 1; }
+. "$here/local.env"
+mkdir -p "$HOME/.local/share/xlauncher-tools"
+exec 9>"$HOME/.local/share/xlauncher-tools/phone.lock"
+[[ $1 == serve ]] || flock 9 # one run at a time: the iPhone has one screen and one connection for touches; serve takes turns itself
+export XL_UDID=$udid XL_APP=$app
+data=$HOME/.local/share/xlauncher-tools
+files() { timeout 120 afcclient -u "$udid" --container "$app" -- "$@"; }
+control() {
+    local program=$here/control/target/release/phone-control
+    [[ -x $program && -z $(find "$here/control/src" "$here/control/mirror.html" -newer "$program") ]] || cargo build --release --quiet --manifest-path "$here/control/Cargo.toml"
+    "$program" "$@"
+}
+# For the screen commands: without the cable, every iPhone that iOS announces on this network; only the paired one lets us in.
+wifi() {
+    idevice_id -l 2>/dev/null | grep -qxF "$udid" && return
+    [[ -r $data/pairing.plist ]] || { echo "The iPhone is not on USB. For Wi-Fi, run tools/phone pair once with the cable." >&2; exit 1; }
+    XL_WIFI=$(timeout 10 avahi-browse -rpt _remotepairing._tcp 2>/dev/null | awk -F';' '$1 == "=" && $3 == "IPv4" {print $8 ":" $9}' | sort -u | tr '\n' ' ')
+    [[ -n $XL_WIFI ]] || { echo "The iPhone is not on USB and not on this Wi-Fi." >&2; exit 1; }
+    export XL_WIFI XL_PAIRING=$data/pairing.plist
+}
+
+case $1 in
+signin)
+    # xtool keeps the token as JSON; its expiry counts from 2001 like every Apple date. Never printed.
+    token=$HOME/.config/xtool/data/XTLAuthToken
+    [[ -r $token ]] || { echo "No xtool sign-in on this PC. Run xtool auth login first." >&2; exit 1; }
+    umask 077
+    out=$(mktemp); trap 'rm -f "$out"' EXIT
+    # The token only works with the anisette machine that got it; xtool keeps the server's adi_pb as is.
+    data=$HOME/.config/xtool/data
+    python3 -I -c 'import json,sys,base64
+d=sys.argv[1]; t=json.load(open(d+"/XTLAuthToken"))["xcode"]["_0"]
+p=open(d+"/XTLProvisioningInfo","rb").read()
+adi=p
+assert t["anisetteProviderID"]=="mac-omnisette"
+m={"id":open(d+"/XTLLocalUserUID").read().strip(),"adiPb":base64.b64encode(adi).decode(),"routingInfo":open(d+"/XTLRoutingInfo").read().strip(),"server":"https://new.ani.sidestore.io"}
+json.dump({"appleID":t["appleID"],"adsid":t["adsid"],"token":t["token"],"expiry":t["expiry"]+978307200,"machine":m},open(sys.argv[2],"w"))' "$data" "$out"
+    files put -f "$out" /Library/XLauncher/pc-signin.json >/dev/null
+    echo "Done. Open XLauncher: it moves the sign-in into its Keychain and deletes the file."
+    exit ;;
+memory)
+    # Each process logs its own use every 10 s (Guest/Memory.m); keep the latest line per process.
+    timeout "${2:-12}" idevicesyslog -u "$udid" --no-colors -m XLMEMORY 2>/dev/null |
+        sed -nE 's/.*\[([0-9]+)\].*XLMEMORY (.*) [0-9]+ ([0-9]+)$/\1 \2: \3 MB/p' | awk '{a[$1]=$0} END {for (k in a) {sub(/^[0-9]+ /, "", a[k]); print a[k]}}' | sort || true # timeout ends the log on purpose
+    exit 0 ;;
+pair)
+    umask 077
+    mkdir -p "$data"
+    control pair "$data/pairing.plist"
+    files put -f "$data/pairing.plist" /Library/XLauncher/pairing.plist >/dev/null
+    exit ;;
+image)
+    base=https://github.com/doronz88/DeveloperDiskImage/raw/refs/heads/main/PersonalizedImages/Xcode_iOS_DDI_Cryptex
+    mkdir -p "$data/ddi"
+    for f in BuildManifest.plist Image.dmg Image.dmg.trustcache Image.dmg.cryptex_info Image.dmg.root_hash; do
+        [[ -s $data/ddi/$f ]] || { curl -fsSL -o "$data/ddi/$f.part" "$base/$f" && mv "$data/ddi/$f.part" "$data/ddi/$f"; }
+    done
+    control image "$data/ddi"
+    exit ;;
+esac
+
+debug() { grep -qx debug <<<"$(files ls /Library/XLauncher)" || { echo "Debug mode is off. Turn it on in XLauncher: Settings > Developer tools." >&2; exit 1; }; }
+case $1 in
+install) debug; files mkdir /Documents/Debug >/dev/null 2>&1 || true; files put -f "$2" "/Documents/Debug/$(basename "$2")" >/dev/null ;;
+log) debug; out=$(mktemp); trap 'rm -f "$out"' EXIT; files get -f /Library/XLauncher/jit.log "$out" >/dev/null; cat "$out" ;;
+serve) control "$@" ;;
+*) wifi; control "$@" ;;
+esac

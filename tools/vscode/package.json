@@ -1,0 +1,146 @@
+{
+    "name": "xlauncher-device",
+    "displayName": "XLauncher: iPhone as test device",
+    "description": "Build iPhone apps on Linux or Windows and run them on your own iPhone inside XLauncher, with its screen, touches and logs in VS Code.",
+    "version": "1.0.0",
+    "publisher": "xlauncher",
+    "license": "AGPL-3.0-only",
+    "private": true,
+    "engines": {
+        "vscode": "^1.90.0"
+    },
+    "categories": [
+        "Debuggers",
+        "Other"
+    ],
+    "icon": "media/icon.png",
+    "main": "./extension.js",
+    "activationEvents": [
+        "workspaceContains:**/xtool.yml"
+    ],
+    "contributes": {
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id": "xlauncher",
+                    "title": "iPhone",
+                    "icon": "media/phone.svg"
+                }
+            ]
+        },
+        "views": {
+            "xlauncher": [
+                {
+                    "type": "webview",
+                    "id": "xlauncher.device",
+                    "name": "Device"
+                }
+            ]
+        },
+        "commands": [
+            {
+                "command": "xlauncher.run",
+                "title": "Run on iPhone",
+                "category": "XLauncher",
+                "icon": "$(play)"
+            },
+            {
+                "command": "xlauncher.screen",
+                "title": "Show iPhone Screen",
+                "category": "XLauncher",
+                "icon": "$(device-mobile)"
+            },
+            {
+                "command": "xlauncher.screenshot",
+                "title": "Take iPhone Screenshot",
+                "category": "XLauncher",
+                "icon": "$(device-camera)"
+            },
+            {
+                "command": "xlauncher.logs",
+                "title": "Show App Logs",
+                "category": "XLauncher",
+                "icon": "$(output)"
+            },
+            {
+                "command": "xlauncher.crashReports",
+                "title": "Get Crash Reports",
+                "category": "XLauncher",
+                "icon": "$(bug)"
+            },
+            {
+                "command": "xlauncher.openXLauncher",
+                "title": "Open XLauncher on the iPhone",
+                "category": "XLauncher",
+                "icon": "$(rocket)"
+            }
+        ],
+        "menus": {
+            "editor/title/run": [
+                {
+                    "command": "xlauncher.run",
+                    "when": "xlauncher.hasProject && resourceExtname == .swift",
+                    "group": "navigation@0"
+                }
+            ],
+            "view/title": [
+                {
+                    "command": "xlauncher.screen",
+                    "when": "view == xlauncher.device",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "xlauncher.screenshot",
+                    "when": "view == xlauncher.device",
+                    "group": "navigation@2"
+                }
+            ]
+        },
+        "keybindings": [
+            {
+                "command": "xlauncher.run",
+                "key": "ctrl+f5",
+                "mac": "cmd+f5",
+                "when": "xlauncher.hasProject && !inDebugMode"
+            }
+        ],
+        "configuration": {
+            "title": "XLauncher",
+            "properties": {
+                "xlauncher.runOnSave": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Build and open the app on the iPhone again whenever a file of it is saved."
+                },
+                "xlauncher.xtool": {
+                    "type": "string",
+                    "default": "xtool",
+                    "description": "The xtool command. On Windows it runs inside WSL."
+                },
+                "xlauncher.control": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Path to phone-control from tools/control, if not the one that comes with this extension."
+                },
+                "xlauncher.screenPort": {
+                    "type": "number",
+                    "default": 7310,
+                    "description": "Port of the screen server (tools/control serve) on 127.0.0.1."
+                },
+                "xlauncher.screenshotFolder": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Where screenshots go. Empty: Pictures/iPhone in your home folder."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "bundle-control": "node scripts/bundle-control.js",
+        "package": "node scripts/bundle-control.js && vsce package --skip-license --allow-missing-repository -o xlauncher-device.vsix",
+        "test": "node --test test/"
+    },
+    "devDependencies": {
+        "@vscode/vsce": "^4.1.1"
+    }
+}

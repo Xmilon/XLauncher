@@ -1,0 +1,25 @@
+[package]
+name = "phone-control"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["rlib", "staticlib"] # staticlib: for XLauncher itself (build.sh)
+
+[dependencies]
+base64 = "0.22"
+idevice = { git = "https://github.com/jkcoxson/idevice", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", features = [
+    "usbmuxd", "core_device", "core_device_proxy", "display_stream", "dvt", "rsd", "tunnel_tcp_stack", "remote_pairing", "cryptexd",
+    "afc", "house_arrest", "crashreportcopymobile", "installation_proxy",
+] }
+flate2 = "1.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+plist = "1.7"
+serde_json = "1"
+sha1 = "0.10"
+tokio = { version = "1.43", features = ["full"] }
+uuid = { version = "1.16", features = ["v4"] }
+
+[profile.release]
+strip = true

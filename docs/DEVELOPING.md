@@ -1,0 +1,143 @@
+# Developing XLauncher
+
+> [!TIP]
+> **Stuck?** Let an AI coding agent help, such as [Claude Code](https://claude.com/claude-code) or [opencode](https://opencode.ai) (free). Open it in this folder and say what you want, for example *"Set up this project and build it"*. It reads [AGENTS.md](../AGENTS.md).
+
+Everything is built on Linux. Windows works through WSL, which xtool supports, but nobody has tried this project there yet.
+
+## Build it
+
+```bash
+./setup.sh
+```
+
+It checks your tools and says how to install any that are missing, then builds and offers to install. Run it again any time: it skips what is done. You need [Swift](https://swift.org/install/linux/), [xtool](https://github.com/xtool-org/xtool) with its Darwin SDK set up, `usbmuxd` and `libimobiledevice`. By hand, the same steps are:
+
+```bash
+vendor/fetch.sh                               # once: one library too big for git
+cp tools/local.env.example tools/local.env    # once: fill in your iPhone and team
+./build.sh                                    # makes XLauncher.ipa
+bash check/run.sh                             # tests
+xtool install --usb XLauncher.ipa </dev/null  # go to the Home Screen first, or it can hang
+tools/export-certificate certificate.p12      # import this in XLauncher, then delete it
+```
+
+## Make an app for it
+
+An app is a normal [xtool](https://xtool.sh) project. `Apps/Notes` is the simplest example.
+
+```bash
+xtool new MyApp --skip-setup && cd MyApp
+# write Swift in Sources/MyApp
+xtool dev build --ipa                         # makes xtool/MyApp.ipa
+```
+
+Send the `.ipa` to the iPhone and install it with +, or run `tools/phone install xtool/MyApp.ipa` with debug mode on. Easier: open the folder in VS Code with the extension from `tools/vscode` and press Ctrl+F5, which builds, installs and opens it.
+
+On Windows the extension runs `wsl --cd <folder> -- bash -lc "xtool dev build --ipa"`, so set up xtool in WSL as on Linux, and keep the app in a folder WSL can reach (any Windows folder works through `/mnt/c`). The iPhone itself is reached from Windows, through Apple's USB service that comes with iTunes or Apple Devices. The extension carries `phone-control.exe` when it is packaged on Windows (`npm run package` needs Rust there).
+
+| To get | Do this |
+|---|---|
+| JIT turned on when installed | Add `XLauncherNeedsJIT` = true to `Info.plist`. Known emulators are listed in `IPAApp.jitApps` |
+| A line in XLauncher's widgets | Write `{"title": "...", "text": "..."}` to the file named by the `XLAUNCHER_WIDGET` environment variable. It is in your app's own data folder |
+| Notifications | Schedule local ones as usual. Remote push does not work inside XLauncher |
+| Camera, location and so on | Ask iOS as usual. XLauncher asks the user for your app first |
+
+For generating code, see `Apps/Gloom/Sources/GloomCore/jit.c` and [StikJIT's guide](https://github.com/StikDebug/StikJIT/blob/main/INTEGRATION.md).
+
+## Where things are
+
+| Folder | What it is |
+|---|---|
+| `Sources/` | XLauncher's interface (Swift) |
+| `Engine/` | Calls LiveContainer's unpacking and signing code |
+| `Guest/` | Added to every app inside: floating button, permission prompts, JIT, widget news |
+| `Debugger/` | Turns on JIT. Runs in LiveContainer's helper process, because a process cannot debug itself |
+| `Widget/` | The Home Screen widgets. `Metadata.appintents` is written by hand, because the Xcode tool that makes it only runs on a Mac |
+| `Apps/` | Example apps: Notes, Atlas (maps and weather), Gloom (a shooter that needs JIT), Tune (music that keeps playing in the background) |
+| `vendor/` | LiveContainer, repackaged by `prepare.sh`, and StikJIT |
+| `tools/phone` | Controls an iPhone over USB |
+| `tools/vscode/` | The VS Code extension that runs apps on the iPhone, shows its screen and the app's output |
+| `tools/renew/` | Signs again whenever the iPhone is plugged in |
+| `check/` | Tests that run on the PC |
+
+LiveContainer's startup code loads its interface from `Frameworks/LiveContainerSwiftUI.framework` and calls `main`. `build.sh` puts XLauncher's interface there and keeps the original next to it as `LCInterface.framework`. LiveContainer itself is not recompiled.
+
+To update LiveContainer, download its official `LiveContainer.ipa`, run `vendor/prepare.sh` on it, and test JIT and installing again: both use its internal functions.
+
+## Developer tools
+
+Turn on **Settings > Developer** in XLauncher. The Apps page then also shows a **Developer** section: the example apps start there, and any app can be moved in or out with **Developer app** in its touch-and-hold menu. **Developer tools** has:
+
+- **Debug mode**, for `tools/phone` below.
+- **Show stats**: a box you can drag over every app, with FPS, memory, CPU, threads, pid, helper or main process, and JIT.
+- **Monitor**: CPU per core, memory, battery, heat, network, storage and the open apps, live. Power use, battery health and cycles come through the JIT connection (`Debugger/Battery.swift`), so they need the loopback VPN. iOS gives apps only four heat levels, no degrees, and hides other apps' processes.
+- **Debug info**: versions, signing, JIT and the open apps. **Copy all** copies it for a bug report, without anything secret.
+- **Logs**: XLauncher's own log and what each app printed to stdout and stderr, with Share.
+- **Test apps**: `./build.sh --test-apps` builds every app in `Apps/` and puts it in XLauncher.ipa, to install or update with one tap. A normal build leaves them out.
+- Restart XLauncher, clear the switcher's pictures, and a crash test.
+
+Apps in the switcher's helper process cannot read XLauncher's folder, so while Developer is on XLauncher puts `Library/XLauncher-developer.plist` in each app's data folder. `Guest/Developer.m` and `Guest/Memory.m` read it. With Developer off nothing extra runs.
+
+## Control an iPhone from the PC
+
+With debug mode on in XLauncher (Developer tools), `tools/phone` can tap, scroll, type and take screenshots. Run it without arguments for all commands. The first run needs Rust.
+
+```bash
+tools/phone image                             # once after every restart
+tools/phone do "open" "tap Settings" "until Running apps" "see"
+tools/phone do "scroll down 0.5" "still" "shot page.png"
+```
+
+`see` and commands that take a text, such as `tap Settings`, read the screen with `tesseract` and its English data.
+
+`tools/phone serve` shows the screen live in a browser and takes touches, also on Windows: [device-protocol.md](device-protocol.md).
+
+Debug mode shows the PC everything on screen. Turn it off when you are done.
+
+## Renew automatically
+
+For a checkout in `~/Projects/XLauncher` (otherwise change the path in the service):
+
+```bash
+cp tools/renew/xlauncher-renew.{service,path,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now xlauncher-renew.path xlauncher-renew.timer
+```
+
+`renew.sh` expects the xtool to sign with in `~/xtool-alt/squashfs-root/AppRun` or `~/.local/bin/xtool`.
+
+## Releases and the updater
+
+XLauncher looks for a newer GitHub release when it starts, every 15 minutes while it runs, and when iOS gives it background time. A newer tag replaces the day counter on the Apps page and posts a notification. **Download and install** signs the new build on the iPhone with the imported certificate and the profiles of the installed copy (`Engine/Sign.m`), then installs it over XLauncher through the loopback VPN (`Debugger/SelfInstall.swift`). iOS closes XLauncher at the end; apps and data stay. It needs the certificate, the pairing file and the VPN, as JIT does. When it fails, installing from the PC still works.
+
+```bash
+tools/release.sh v1.2.0 notes.md            # tag, build with our apps inside, publish on GitHub
+tools/release.sh --local v1.2.0 notes.md    # only build into release/
+```
+
+To test without publishing, copy `release/` into XLauncher's folder (`tools/phone` copies files) and set **Update source** in the Developer section's **Updater** to `~/Library/XLauncher/release/latest.json`, or serve it with `python3 -m http.server` and give the link (the PC's firewall must let the iPhone in). **Developer tools > Reinstall this version** runs the install part alone.
+
+Release builds carry our own apps (`Apps/*`) in `TestApps`. XLauncher installs each new or changed one into the Developer section; one the user deleted comes back only when it changes.
+
+## Renewing on the iPhone
+
+Signed in (Updater > **Automatic renewal**), XLauncher renews itself when its profile has under 2 days left, at most once a day, when it comes to the front or gets background time (`Renewal.swift`). It signs in like Xcode (`AppleAuth.swift`, SRP in `SRP.swift` on `vendor/BigUInt.swift`), gets anisette data from a helper server (`Anisette.swift`, anisette-v3), asks Xcode's developer services (`DeveloperServices.swift`) for fresh profiles of the App IDs this install already has, and installs a copy of itself with them through `SelfUpdate`. It checks first that the imported certificate is still on the account and in the new profiles. It never creates App IDs or certificates and never revokes one; when the certificate is gone, re-import it from the PC.
+
+The password, the token and the anisette identity live in the Keychain (this device only). Apple keeps changing what it accepts from non-Apple clients, so the helper server, `X-MMe-Client-Info`, `User-Agent` and `Content-Type` can be changed under **Advanced** without a new build. `check/run.sh` tests the SRP math against a vector made separately in Python, and the request and answer handling; nothing on the PC talks to Apple.
+
+## Things that took a while to find out
+
+- **Linking.** Swift for Linux brings its own `ld64.lld`, which cannot link for iOS. Pass `-use-ld=lld` together with `-Xclang-linker --ld-path=` pointing at the one in xtool's SDK. Both are needed.
+- **`__isPlatformVersionAtLeast` undefined.** Link `libclang_rt.ios.a` from the SDK.
+- **Frameworks "not found" while linking SwiftUI.** Add `System/Library/SubFrameworks` with `-Fsystem`.
+- **"Unable to type-check in reasonable time"** in SwiftUI code that looks simple. Split the view, and wrap every toolbar button in a `ToolbarItem`.
+- **App groups.** Free accounts get at most one, and Apple refused every name tried here. xtool also gives every part of the app its own keychain group. So XLauncher talks to its widget over a loopback connection.
+- **`X-Apple-I-MD-M` not found.** The public server xtool uses for Apple sign-in data is down. See [xtool #525](https://github.com/xtool-org/xtool/issues/525).
+- **NSBundle in the helper process.** iOS refuses to run code from XLauncher's folder there. LiveContainer works around it for what an app links or `dlopen`s, not for `NSBundle load`, so Unity games quit at once. `Guest/Bundles.m` fixes that.
+- **A helper process must call `exit`.** Returning from its entry point counts as a crash.
+- **Screenshots over USB.** iOS answers only one per connection.
+- **Touches over USB** work only while the PC also receives the screen's video stream. iOS often misses the first touch of a connection when it is quick, so `tools/control` first rests a finger in the bottom right corner. iOS ignores swipes from the left edge.
+- **Installs that hang at "Installing 100%".** iOS replaces an app only when none of its helper processes runs; otherwise the log says "plugins are busy" and it retries forever. An app playing music keeps its helper running. `renew.sh` first writes `Library/XLauncher/installing` into XLauncher's folder, which closes the apps (`InstallSignal.swift`, `Guest/Install.m`).
+- **JIT in the switcher.** A helper process cannot start another helper, so the app cannot call the debugger itself there. XLauncher does (`JIT.attach`) once it knows the app's pid, and the app waits at start while `Library/XLauncher-jit` was in its data folder (`Guest/JIT.m`).
+- **Background audio** needs nothing extra: LiveContainer's Info.plist files already have `UIBackgroundModes` audio, and an app playing in a helper process keeps running while XLauncher is in the background or the iPhone is locked.

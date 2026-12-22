@@ -1,0 +1,24 @@
+#!/bin/bash
+# Saves the certificate xtool signs with as a .p12 file, to import in XLauncher.
+# Usage: tools/export-certificate FILE.p12 [TEAM_ID]
+# The file contains your private key: delete it once it is imported.
+set -euo pipefail
+out=${1:?usage: tools/export-certificate FILE.p12 [TEAM_ID]}
+teams=("$HOME"/.config/xtool/data/${2:-??????????})
+[[ ${#teams[@]} == 1 && -f ${teams[0]} ]] || { echo "Found ${#teams[@]} teams. Sign an app with xtool first, or name the team: ${teams[*]##*/}" >&2; exit 1; }
+read -rsp "Choose a password for the file: " PASSWORD; echo
+[[ -n $PASSWORD ]] || { echo "XLauncher needs a password." >&2; exit 1; }
+export PASSWORD
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 -I - "${teams[0]}" "$work" <<'E'
+import plistlib, sys
+saved = plistlib.load(open(sys.argv[1], 'rb'))
+open(sys.argv[2] + '/key.pem', 'wb').write(saved['privateKey']['data'])
+open(sys.argv[2] + '/cert.der', 'wb').write(saved['certificate'])
+E
+openssl x509 -in "$work/cert.der" -out "$work/cert.pem" 2>/dev/null || openssl x509 -inform DER -in "$work/cert.der" -out "$work/cert.pem"
+# iOS does not read every newer .p12 encryption.
+openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -passout env:PASSWORD -out "$out"
+echo "Saved $out"

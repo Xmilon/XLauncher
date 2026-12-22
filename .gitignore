@@ -1,0 +1,13 @@
+*.ipa
+!vendor/LiveContainer.ipa
+*.p12
+*.mobileprovision
+*.mobiledevicepairing
+pairingFile.plist
+.build/
+*.a
+tools/local.env
+Apps/*/xtool/
+Apps/*/.bsp/
+tools/control/target/
+release/

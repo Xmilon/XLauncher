@@ -1,0 +1,24 @@
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+.muted { color: var(--vscode-descriptionForeground); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--vscode-widget-border, rgba(128,128,128,.2)); }
+.title { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.dot { width: 7px; height: 7px; border-radius: 50%; align-self: center; background: var(--vscode-testing-iconPassed, #3fb950); box-shadow: 0 0 6px var(--vscode-testing-iconPassed, #3fb950); }
+#stats { font-variant-numeric: tabular-nums; font-size: .9em; }
+nav { display: flex; align-items: center; gap: 2px; }
+nav button { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+nav button:hover { background: var(--vscode-toolbar-hoverBackground); }
+nav button:active { background: var(--vscode-toolbar-activeBackground); }
+nav button.on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+nav svg { width: 16px; height: 16px; }
+.sep { width: 1px; height: 18px; margin: 0 6px; background: var(--vscode-widget-border, rgba(128,128,128,.3)); }
+main { position: relative; flex: 1; display: grid; place-items: center; overflow: hidden;
+       background: radial-gradient(ellipse at 50% 40%, rgba(128,128,128,.12), transparent 70%); }
+main.scroll { overflow: auto; place-items: start center; }
+#frame { padding: 10px; border-radius: 46px; background: #0b0b0d; box-shadow: 0 0 0 2px #2a2a2e, 0 0 0 3px #4a4a50, 0 20px 50px rgba(0,0,0,.45); margin: 16px; }
+main.scroll #frame { border-radius: 0; padding: 0; box-shadow: none; }
+canvas { display: block; border-radius: 37px; background: #000; touch-action: none; cursor: pointer; outline: none; }
+main.scroll canvas { border-radius: 0; }
+canvas:focus-visible { box-shadow: 0 0 0 2px var(--vscode-focusBorder); }
+#overlay { position: absolute; padding: 8px 14px; border-radius: 8px; background: var(--vscode-editorWidget-background); box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+footer { padding: 6px 12px; font-size: .85em; text-align: center; }

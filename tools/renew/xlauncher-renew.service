@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew XLauncher on the iPhone
+
+[Service]
+Type=oneshot
+ExecStart=%h/Projects/XLauncher/tools/renew/renew.sh
+TimeoutStartSec=15min

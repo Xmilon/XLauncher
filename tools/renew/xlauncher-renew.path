@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew XLauncher when the iPhone is plugged in
+
+[Path]
+# usbmuxd starts, and creates this socket, when an iPhone is connected
+PathChanged=/run/usbmuxd
+
+[Install]
+WantedBy=paths.target

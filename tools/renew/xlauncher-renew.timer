@@ -1,0 +1,8 @@
+[Unit]
+Description=Hourly XLauncher renewal reminder and retry
+
+[Timer]
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target
