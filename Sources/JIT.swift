@@ -58,6 +58,7 @@ enum JIT {
     @MainActor static func turnOnMobileData() {
         guard let link = try? String(contentsOf: mobileDataOff, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: mobileDataOff)
+        holdsOff = false
         if link == quiet { restoreQuietly() } else { UIApplication.shared.open(URL(string: link)!) }
     }
 
@@ -68,27 +69,49 @@ enum JIT {
     static let notificationKey = "XLauncherMobileData"
     /// Until XLauncher starts again, so the automations are not waited for each time when they are missing.
     @MainActor private static var quietFailed = false
+    /// They worked before, so they are there: iOS is only slow now, as after an update, when Shortcuts took 5 seconds.
+    private static let quietWorkedKey = "mobileDataQuietWorked"
 
     /// Since iOS 27 a notification can start an automation, and that shows nothing. So XLauncher sends itself one it never
     /// shows (AppDelegate). True when that turned Mobile Data off: call turnOnMobileData after.
     @MainActor @discardableResult static func turnOffMobileDataQuietly() async -> Bool {
         // Still coming back from the time before: a late "on" would cut into this one.
-        for _ in 0..<80 where restoring != nil && !XLHasMobileData() { try? await Task.sleep(for: .seconds(0.05)) }
-        guard #available(iOS 27, *), !quietFailed, !XLIsOnWiFi(), XLHasMobileData(), !FileManager.default.fileExists(atPath: mobileDataOff.path),
+        for _ in 0..<80 where (restoring != nil || isLeftOff) && !XLHasMobileData() { try? await Task.sleep(for: .seconds(0.05)) }
+        // Still off because iOS stopped XLauncher in between, as when its last card is swiped away: turn it on after this.
+        let isStillOff = isLeftOff && !XLHasMobileData()
+        if isLeftOff { try? FileManager.default.removeItem(at: mobileDataOff) } // from before the stop
+        guard #available(iOS 27, *), !quietFailed, !XLIsOnWiFi(), XLHasMobileData() || isStillOff, !FileManager.default.fileExists(atPath: mobileDataOff.path),
               (try? Data(quiet.utf8).write(to: mobileDataOff)) != nil else { return false }
         restoring?.cancel()
         restoring = nil
         stayAwake()
+        UserDefaults.standard.set(Date.now, forKey: owedKey)
+        holdsOff = true
         // iOS delivers these even when XLauncher is paused or gone by then, so Mobile Data never stays off.
         for (id, delay) in later { await notify("Mobile Data on", id: id, after: delay) }
+        if isStillOff { return true }
         await notify("Mobile Data off")
-        if await isOffMobileData(within: 4) { return true }
-        quietFailed = true
+        let worked = UserDefaults.standard.bool(forKey: quietWorkedKey)
+        if await isOffMobileData(within: worked ? 9 : 4) {
+            UserDefaults.standard.set(true, forKey: quietWorkedKey)
+            return true
+        }
+        quietFailed = !worked
+        holdsOff = false
+        UserDefaults.standard.removeObject(forKey: quietWorkedKey) // the user may have removed them
         // In case it was only slow, and then goes off after this: the later ones stay.
         try? FileManager.default.removeItem(at: mobileDataOff)
         await notify("Mobile Data on")
         mayRest()
         return false
+    }
+
+    /// When XLauncher turned Mobile Data off, until it is back. Outlives XLauncher; after a minute the later notifications have done it.
+    private static let owedKey = "mobileDataOwed"
+    /// From turning it off until turnOnMobileData: a JIT app's new card and its debugger share one time off.
+    @MainActor private static var holdsOff = false
+    @MainActor private static var isLeftOff: Bool {
+        !holdsOff && (UserDefaults.standard.object(forKey: owedKey) as? Date).map { $0 > .now - 60 && $0 <= .now } ?? false
     }
 
     private static let later: KeyValuePairs = [notificationKey + "Later": 20.0, notificationKey + "Last": 45.0]
@@ -101,14 +124,17 @@ enum JIT {
         restoring = Task {
             for _ in 0..<6 {
                 await notify("Mobile Data on")
-                for _ in 0..<30 where !XLHasMobileData() && !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
+                // It takes up to 2.5 seconds. Asking again sooner lands on top of the next "off".
+                for _ in 0..<60 where !XLHasMobileData() && !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
                 if !XLHasMobileData(), !Task.isCancelled { continue }
                 try? await Task.sleep(for: .seconds(1.5)) // the "off" before may still be at work
                 if Task.isCancelled { return }
                 guard XLHasMobileData() else { continue }
                 let center = UNUserNotificationCenter.current(), ids = later.map(\.key)
                 center.removePendingNotificationRequests(withIdentifiers: ids)
-                center.removeDeliveredNotifications(withIdentifiers: ids + [notificationKey])
+                let shown = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(notificationKey) }
+                center.removeDeliveredNotifications(withIdentifiers: shown)
+                UserDefaults.standard.removeObject(forKey: owedKey)
                 break
             }
             restoring = nil
@@ -144,7 +170,9 @@ enum JIT {
         }
     }
 
-    private static func notify(_ title: String, id: String = notificationKey, after delay: Double? = nil) async {
+    /// A new ID each time: the automation looks the title up by ID, and right after an "off" with the same ID it still finds
+    /// that one, so an "on" turned Mobile Data off again.
+    private static func notify(_ title: String, id: String = notificationKey + UUID().uuidString, after delay: Double? = nil) async {
         let center = UNUserNotificationCenter.current()
         guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
         let content = UNMutableNotificationContent()

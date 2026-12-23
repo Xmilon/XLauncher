@@ -11,6 +11,9 @@ struct AppDetailView: View {
     @State private var savingBackup = false
     @State private var choosingBackup = false
     @State private var confirmingRestore = false
+    @State private var tweaks: [Tweak] = []
+    @State private var choosingTweak = false
+    @State private var removing: Tweak?
 
     var body: some View {
         NavigationStack {
@@ -18,6 +21,7 @@ struct AppDetailView: View {
                 Group {
                     header
                     jit
+                    tweakSection
                     permissionSection
                     data
                 }
@@ -29,6 +33,7 @@ struct AppDetailView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task {
                 permissions = AppPermissions.read(app.id)
+                tweaks = LiveContainer.tweaks.all(for: app.id)
                 let folders = [app.bundle] + app.containers
                 size = await Task.detached { folders.reduce(0) { $0 + Self.size(of: $1) } }.value
             }
@@ -56,6 +61,42 @@ struct AppDetailView: View {
             })) { Label("Open with JIT", systemImage: "bolt.fill") }
         } footer: {
             Text((app.suggestsJIT ? "Suggested for this app. " : "") + "Makes emulators and some games much faster. The app has to support it, and the loopback VPN must be on.")
+        }
+    }
+
+    private var tweakSection: some View {
+        Section {
+            ForEach(tweaks) { tweak in
+                Toggle(isOn: Binding(get: { tweak.isOn }, set: {
+                    launcher.setTweak(tweak, on: $0, for: app)
+                    tweaks = LiveContainer.tweaks.all(for: app.id)
+                })) {
+                    Text(tweak.name)
+                    Text([tweak.version, tweak.author].filter { !$0.isEmpty }.joined(separator: " · "))
+                    if !tweak.about.isEmpty { Text(tweak.about) }
+                }
+                .swipeActions { Button("Remove", systemImage: "trash", role: .destructive) { removing = tweak } }
+                .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { removing = tweak } }
+            }
+            Button("Add a tweak (.deb)", systemImage: "puzzlepiece.extension") { choosingTweak = true }
+                .fileImporter(isPresented: $choosingTweak, allowedContentTypes: [UTType(filenameExtension: "deb") ?? .data]) { result in
+                    switch result {
+                    case .success(let url): Task {
+                        await launcher.installTweak(url, for: app)
+                        tweaks = LiveContainer.tweaks.all(for: app.id)
+                    }
+                    case .failure(let error): launcher.message = error.localizedDescription
+                    }
+                }
+                .alert("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { tweak in
+                    Button("Remove", role: .destructive) {
+                        launcher.removeTweak(tweak, from: app)
+                        tweaks = LiveContainer.tweaks.all(for: app.id)
+                    }
+                } message: { _ in Text("\(app.name) keeps its data.") }
+        } header: { Text("Tweaks") } footer: {
+            Text((launcher.openIDs.contains(app.id) ? "\(app.name) is open: close it and open it again to see changes here. " : "")
+                 + "A tweak changes how the app looks or works, and can see everything the app can. Only add ones you trust. Swipe one left to remove it.")
         }
     }
 

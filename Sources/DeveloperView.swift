@@ -137,6 +137,16 @@ struct LogsView: View {
                 }
             } footer: { Text("An app's output is kept from the last time it opened while Developer was on.") }
             .clearRows()
+            let crashes = Crashes.all()
+            if !crashes.isEmpty {
+                Section {
+                    ForEach(crashes, id: \.self) { file in
+                        let name = file.deletingPathExtension().lastPathComponent
+                        NavigationLink(name) { LogText(title: name) { (try? String(contentsOf: file, encoding: .utf8)) ?? "" } }
+                    }
+                } header: { Text("Crashes") } footer: { Text("The last 20. Each says which tweaks the app had.") }
+                .clearRows()
+            }
         }
         .onBackdrop()
         .navigationTitle("Logs")

@@ -63,6 +63,7 @@ struct JITProblem: Identifiable {
         if let made = try? JIT.mobileDataOff.resourceValues(forKeys: [.creationDateKey]).creationDate, made < .now - 60 { JIT.turnOnMobileData() }
         await installBundledApps()
         await updateApps()
+        if busy == nil, let request = DebugMode.takeTweakRequest() { await handle(request) }
         let dropped = DebugMode.droppedApps()
         guard busy == nil, hasCertificate, !dropped.isEmpty else { return }
         let opens = DebugMode.takeOpenRequest()
@@ -214,6 +215,7 @@ struct JITProblem: Identifiable {
                     busy = "Signing \(app.name)"
                     try await LiveContainer.sign(app.bundle, isNew: false)
                 }
+                try LiveContainer.tweaks.repair(app.id, isSigned: LiveContainer.isSigned)
                 if app.needsJIT {
                     // A suggested app has no setting yet, and the app's own code reads it (Guest/JIT.m).
                     try app.set("isJITNeeded", true)
@@ -299,7 +301,65 @@ struct JITProblem: Identifiable {
 
     func uninstall(_ app: IPAApp) {
         guard attempt("Could not delete \(app.name)", { try app.delete() }) else { return }
+        LiveContainer.tweaks.removeAll(from: app.id)
         refresh()
+    }
+
+    // MARK: Tweaks
+
+    /// Returns what the tweak needs but did not bring, or nil when it was not installed.
+    @discardableResult
+    func installTweak(_ deb: URL, for app: IPAApp, log: TweakLog = TweakLog()) async -> [String]? {
+        guard hasCertificate else { importsCertificate = true; return nil }
+        busy = "Adding \(deb.deletingPathExtension().lastPathComponent)"
+        defer { busy = nil }
+        let scoped = deb.startAccessingSecurityScopedResource()
+        defer { if scoped { deb.stopAccessingSecurityScopedResource() } }
+        do {
+            let (tweak, missing) = try await LiveContainer.tweaks.install(deb, for: app.id, log: log)
+            try app.set(Tweaks.key, app.id)
+            if !tweak.apps.isEmpty, !tweak.apps.contains(app.bundleID), !tweak.apps.contains("com.apple.UIKit") {
+                message = "\(tweak.name) was made for another app, so it may do nothing in \(app.name)."
+            } else if !missing.isEmpty { message = "\(tweak.name) also needs \(missing.formatted()). Without it, it may not work." }
+            return missing
+        } catch {
+            log.note("Error: \(error)")
+            message = error.localizedDescription
+            return nil
+        }
+    }
+
+    func removeTweak(_ tweak: Tweak, from app: IPAApp) {
+        attempt("Could not remove \(tweak.name)") { try LiveContainer.tweaks.remove(tweak.id, from: app.id) }
+    }
+
+    func setTweak(_ tweak: Tweak, on: Bool, for app: IPAApp) {
+        attempt("Could not change \(tweak.name)") { try LiveContainer.tweaks.set(tweak.id, on: on, for: app.id) }
+    }
+
+    /// From iosxinject on the PC, which started XLauncher again for it: no app is open now.
+    private func handle(_ request: DebugMode.TweakRequest) async {
+        var answer = DebugMode.TweakAnswer(id: request.id)
+        let log = TweakLog()
+        log.note("\(request.action) in \(request.app)")
+        defer { answer.log = log.lines; DebugMode.answer(answer) }
+        guard let app = apps.first(where: { $0.id == request.app }) else { answer.error = "That app is not installed."; return }
+        if request.action == "install" {
+            let deb = DebugMode.dropFolder.appending(path: URL(filePath: request.file ?? "").lastPathComponent)
+            defer { try? FileManager.default.removeItem(at: deb) }
+            guard let missing = await installTweak(deb, for: app, log: log) else {
+                answer.error = message ?? "Import the certificate in XLauncher first."
+                message = nil
+                return
+            }
+            answer.warnings = missing.map { "It also needs \($0), which is not in the file." }
+        } else {
+            guard let tweak = LiveContainer.tweaks.all(for: app.id).first(where: { $0.id == request.tweak }) else { answer.error = "That tweak is not installed."; return }
+            if request.action == "remove" { removeTweak(tweak, from: app) } else { setTweak(tweak, on: request.action == "on", for: app) }
+            answer.error = message
+        }
+        message = nil
+        if answer.error == nil { open(app) }
     }
 
     func setJIT(_ on: Bool, for app: IPAApp) {

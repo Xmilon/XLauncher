@@ -64,7 +64,7 @@ __attribute__((constructor)) static void XLEnableJIT(void) {
             UNMutableNotificationContent *content = [UNMutableNotificationContent new];
             content.title = @"Mobile Data on";
             content.interruptionLevel = UNNotificationInterruptionLevelPassive;
-            [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"XLauncherMobileData" content:content trigger:nil] withCompletionHandler:nil];
+            [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:[UNNotificationRequest requestWithIdentifier:[@"XLauncherMobileData" stringByAppendingString:NSUUID.UUID.UUIDString] content:content trigger:nil] withCompletionHandler:nil];
             return;
         }
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:link] options:@{} completionHandler:nil];

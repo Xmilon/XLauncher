@@ -7,6 +7,7 @@ import UserNotifications
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         InstallSignal.start()
         Launcher.updateHomeIcons()
+        OpenAppsActivity.start() // not in LauncherView: an icon can open an app's card without ever showing that
         UNUserNotificationCenter.current().delegate = self
         Updater.registerBackgroundCheck()
         // iOS keeps the delegate of a window it saw before. Up to 1.2.0 that was SwiftUI's own, which stays black here.

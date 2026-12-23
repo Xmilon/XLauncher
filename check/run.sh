@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 # Zipping a folder through NSFileCoordinator exists only on Apple systems.
 sed '/static func zip/,/^    }$/d' Sources/AppBackup.swift > "$work/AppBackup.swift"
 swiftc -g Sources/{Storage,LauncherState,SigningInfo,ThemeColor,AppLink,IPAApp,IPAInstaller,AppUpdates,PairingFile,WidgetData,Usage,Version,SRP,GrandSlam,DeveloperServices}.swift \
-    vendor/BigUInt.swift "$work/AppBackup.swift" check/main.swift -o "$work/check"
+    vendor/BigUInt.swift "$work/AppBackup.swift" Sources/Tweaks.swift check/main.swift -o "$work/check"
 "$work/check"
 bash check/renew.sh
 python3 check/phone_mcp.py

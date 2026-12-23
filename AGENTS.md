@@ -62,6 +62,10 @@ Settings > Phone control starts the same control inside XLauncher: `Control/XLCo
 
 `tools/vscode` is a local extension (`npm run package` makes `xlauncher-device.vsix`, `setup.sh` offers to install it). It runs everything through `tools/control`'s program: `phone-control device info|apps|install|logs|crashes` (`src/device.rs`) and `phone-control serve` for the screen ([docs/device-protocol.md](docs/device-protocol.md)). `device install` copies the `.ipa` into XLauncher's `Documents/Debug` with an `open` file next to it and starts XLauncher again; XLauncher installs it and opens it (`Launcher.activate`). Without `XL_UDID` and `XL_APP` it uses the one iPhone on USB and the installed app whose ID ends in `.com.example.XLauncher`. Test its logic with `node --test tools/vscode/test/`.
 
+## Tweaks
+
+`iosxinject` (`tools/inject`) puts `.deb` tweaks into apps: `iosxinject list`, `install FILE.deb APP`, `on`, `off` and `remove APP PACKAGE`, `log`. Every change starts XLauncher again, which closes all open apps, so ask first when the user is using the iPhone. `Tweaks/build.sh NAME` builds one from a folder in `Tweaks/`. Read [Tweaks](docs/DEVELOPING.md#tweaks) before changing how they are signed or loaded.
+
 ## Developer switch
 
 Settings > Developer shows **Developer tools**: Debug mode, a stats box over every app (FPS, memory, CPU, threads, JIT), Monitor (CPU, memory, battery, network and the open apps, live), Debug info with **Copy all** for bug reports, Logs (XLauncher's own and each app's stdout/stderr), Test apps, Restart and a crash test. Off, XLauncher looks and works as for everyone. `tools/phone memory` only has numbers while it is on.

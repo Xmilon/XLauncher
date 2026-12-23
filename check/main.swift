@@ -366,4 +366,72 @@ precondition(!renewal.needsRenewal(now: renewal.expires - 3 * day, lastTry: nil)
 precondition(renewal.needsRenewal(now: renewal.expires - day, lastTry: nil))
 precondition(!renewal.needsRenewal(now: renewal.expires - day, lastTry: renewal.expires - 1.5 * day))
 precondition(renewal.needsRenewal(now: renewal.expires - day, lastTry: renewal.expires - 2.5 * day))
+
+try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+// Tweaks: a .deb goes in, a library that finds everything inside XLauncher comes out
+func word(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+func library(loads: [String], cpu: Int = 0x0100_000c, room: Int = 1024) -> Data {
+    var commands = Data()
+    for path in loads {
+        var text = Data(path.utf8) + [0]
+        text.append(Data(count: (8 - text.count % 8) % 8))
+        commands += word(0xc) + word(24 + text.count) + word(24) + Data(count: 12) + text
+    }
+    let size = 72 + 80 + commands.count
+    let segment: [Data] = [word(0x19), word(152), Data(count: 56), word(1), Data(count: 4 + 48), word(32 + size + room), Data(count: 28)]
+    let header: [Data] = [word(0xfeed_facf), word(cpu), word(0), word(6), word(loads.count + 1), word(size), Data(count: 8)]
+    return Data((header + segment + [commands, Data(count: room), Data("code".utf8)]).joined())
+}
+func ar(_ members: [(String, Data)]) -> Data {
+    members.reduce(Data("!<arch>\n".utf8)) { file, member in
+        func pad(_ text: String, _ length: Int) -> String { text.padding(toLength: length, withPad: " ", startingAt: 0) }
+        let header = pad(member.0, 16) + pad("0", 12) + pad("0", 6) + pad("0", 6) + pad("100644", 8) + pad("\(member.1.count)", 10) + "`\n"
+        return file + Data(header.utf8) + member.1 + Data(count: member.1.count % 2)
+    }
+}
+let old = library(loads: ["/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", "/usr/lib/libobjc.A.dylib", "/var/jb/usr/lib/libextra.dylib", "/usr/lib/libhelper.dylib", "/Library/Frameworks/Other.framework/Other"])
+let (ready, missing) = try MachO.prepared(old, own: ["libextra.dylib"])
+precondition(missing == ["Other"] && ready.count == old.count && ready.suffix(4) == Data("code".utf8)) // system-looking paths are not reported
+let strings = String(decoding: ready, as: UTF8.self)
+for path in ["@rpath/CydiaSubstrate.framework/CydiaSubstrate", "/usr/lib/libobjc.A.dylib", "@rpath/libextra.dylib", "@loader_path", "@executable_path/../../Frameworks"] { precondition(strings.contains(path + "\0"), path) }
+precondition(!strings.contains("/var/jb") && !strings.contains("/Library/Frameworks/CydiaSubstrate"))
+let (again, _) = try MachO.prepared(ready, own: ["libextra.dylib"])
+precondition(again == ready) // doing it twice changes nothing
+await mustFail { _ = try MachO.prepared(library(loads: [], cpu: 0x0100_0007), own: []) }
+await mustFail { _ = try MachO.prepared(library(loads: ["/a"], room: 8), own: []) }
+await mustFail { _ = try MachO.prepared(old.prefix(200), own: []) }
+await mustFail { _ = try Deb.members(of: Data("hello".utf8)) }
+await mustFail { _ = try Deb.members(of: ar([("../x", Data())])) }
+
+nonisolated(unsafe) var signedTweaks: [String] = []
+let tweaks = Tweaks(documents: dir, unpack: { archive, folder in // the "tar" is a plist of paths and contents
+    for (path, data) in try PropertyListSerialization.propertyList(from: Data(contentsOf: archive), format: nil) as! [String: Data] {
+        let file = folder.appending(path: path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file)
+    }
+}, sign: { signedTweaks.append($0.lastPathComponent) })
+func tar(_ files: [String: Data]) -> Data { try! PropertyListSerialization.data(fromPropertyList: files, format: .binary, options: 0) }
+let filter = try PropertyListSerialization.data(fromPropertyList: ["Filter": ["Bundles": ["com.test.app"]]], format: .xml, options: 0)
+func deb(_ control: String, _ files: [String: Data]) throws -> URL {
+    let file = dir.appending(path: "x.deb")
+    try ar([("debian-binary", Data("2.0\n".utf8)), ("control.tar.gz", tar(["control": Data(control.utf8)])), ("data.tar.xz", tar(files))]).write(to: file)
+    return file
+}
+let place = "var/jb/Library/MobileSubstrate/DynamicLibraries/"
+let (tweak, needs) = try await tweaks.install(deb("Package: com.me.tweak\nName: My Tweak\nVersion: 1.0\nAuthor: Me <me@example.com>\nDescription: Short\n long\n", [place + "My.dylib": old, place + "My.plist": filter]), for: "a.app")
+precondition(tweak == Tweak(id: "com.me.tweak", name: "My Tweak", version: "1.0", author: "Me", about: "Short", apps: ["com.test.app"]) && needs == ["Other", "libextra.dylib"] && signedTweaks == ["My.dylib"])
+precondition(tweaks.all(for: "a.app") == [tweak] && exists("Tweaks/a.app/com.me.tweak/My.dylib"))
+try tweaks.set("com.me.tweak", on: false, for: "a.app")
+precondition(!tweaks.all(for: "a.app")[0].isOn && exists("Tweaks/a.app/com.me.tweak.disabled/My.dylib"))
+try tweaks.repair("a.app") { _ in false }
+precondition(signedTweaks.count == 1) // one that is off is left alone
+_ = try await tweaks.install(deb("Package: com.me.tweak\nVersion: 2.0", [place + "My.dylib": old]), for: "a.app") // an update turns it on again
+precondition(tweaks.all(for: "a.app").map(\.version) == ["2.0"] && tweaks.all(for: "a.app")[0].isOn && !exists("Tweaks/a.app/com.me.tweak.disabled"))
+let tweakLog = TweakLog()
+do { _ = try await tweaks.install(deb("Package: com.me.empty", ["etc/readme": Data()]), for: "a.app", log: tweakLog); preconditionFailure() } catch {}
+precondition(tweakLog.lines.contains { $0.contains("etc/readme") } && tweaks.all(for: "a.app").count == 1)
+await mustFail { _ = try await tweaks.install(deb("Package: ../../x", [place + "My.dylib": old]), for: "a.app") }
+try tweaks.remove("com.me.tweak", from: "a.app")
+precondition(tweaks.all(for: "a.app").isEmpty)
 print("ok")

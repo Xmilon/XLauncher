@@ -143,6 +143,24 @@ The password, the token and the anisette identity live in the Keychain (this dev
 
 **Home Screen icons.** They are App Shortcuts: `HomeIcons` (`OpenAppIntent.swift`) lists every app under XLauncher in Shortcuts with its name and icon, and touching and holding one there offers **Add to Home Screen**. Settings only opens that page: no app can add an icon itself. With iOS cards the action runs in the background and brings up the app's own card. Otherwise it calls `continueInForeground` and opens the app inside XLauncher's one card. `alwaysConfirm: false` matters, or iOS asks on every tap. `Metadata.appintents` needs `supportedModes` 9 (background 1 + dynamic foreground 8), `ForegroundContinuable`, `autoShortcuts` and `autoShortcutProviderMangledName`. The Siri phrase files Xcode also makes are not needed for the icons. Do not go back to icons from a configuration profile (web clips): they open an empty web page first, which stays as a card, and iOS drops `TargetApplicationBundleIdentifier` from a profile that no company manages.
 
+## Tweaks
+
+LiveContainer loads every library in `Documents/Tweaks/<LCTweakFolder>` into an app, after CydiaSubstrate. `Sources/Tweaks.swift` fills that folder from a `.deb`: one folder for each package with its libraries and a `tweak.json`, named `PACKAGE.disabled` while it is off. The app's settings page and the PC use the same code.
+
+```bash
+cargo build --release --manifest-path tools/inject/Cargo.toml   # iosxinject: apps, tweaks, drop a .deb on it
+Tweaks/build.sh MyTweak                                         # makes Tweaks/MyTweak.deb from the folder Tweaks/MyTweak
+tools/inject/target/release/iosxinject install Tweaks/MyTweak.deb APP
+```
+
+- **`iosxinject`** runs `phone-control device state|apps|tweak` (`src/device.rs`). For a change that leaves `Documents/Debug/tweak-request.json`, starts XLauncher again and waits for `tweak-answer.json`: only XLauncher can sign. It needs Debug mode.
+- **Did it load?** `Guest/Tweaks.m` writes `Library/XLauncher-tweaks.json` into the app's data folder, as the helper process cannot write to XLauncher's. With an error in it, or a new crash report instead, the tweak is turned off again. Logs of failures are in `~/.local/state/iosxinject/logs`.
+- **Crashes.** When an app in the switcher stops with an error or a crash, `Sources/Crashes.swift` keeps the reason and the app's tweaks: Settings > Developer > Logs, the last 20.
+- **Signing.** The library's signature must carry XLauncher's bundle ID as its identifier. With the file's own name iOS says "code signature invalid", although the certificate and all hashes are right.
+- **Load commands.** Tweaks look for Substrate and their other libraries where a jailbreak has them. `MachO.prepared` rewrites those paths and keeps only the arm64 part. A library without room for that in its header, or with only arm64e, is refused.
+- **zstd.** iOS cannot unpack it, so `iosxinject` repacks such a `.deb` first. In XLauncher itself it is refused.
+- **Inside an app**, `CADisplayLink` never fires in the helper process, `UIUpdateLink` does. A tap recognizer on the window does not get touches on a button; a long press of 0 seconds does.
+
 ## Mobile Data
 
 iOS's debug service refuses new connections from the loopback VPN while Mobile Data is on and Wi-Fi is not joined, so JIT and new cards fail there. Apps cannot switch Mobile Data. Since iOS 27 a notification can start a Shortcuts automation with nothing on the screen, so `JIT.swift` sends itself "Mobile Data off" and "Mobile Data on".
@@ -150,6 +168,9 @@ iOS's debug service refuses new connections from the loopback VPN while Mobile D
 - **Off:** wait until `NWPathMonitor` no longer reports cellular. Connecting as soon as `pdp_ip0` lost its address failed about half the time.
 - **On:** ask as soon as the debugger is attached (`attach_response` in its log). Waiting for it to finish takes much longer, because some apps never say that they have their JIT memory.
 - **Make sure:** an automation can miss a notification, and iOS can pause XLauncher first. So it asks again until Mobile Data is back, and two notifications scheduled beforehand turn it on after 20 and 45 seconds even when XLauncher is gone.
+- **A new ID for every notification.** The automation finds the title by looking the ID up in Spotlight's index. With one ID for both, it could still find "Mobile Data off" there and turn Mobile Data off again when asked for on.
+- **Swiping the last card away stops XLauncher,** also while Mobile Data is off. `mobileDataOwed` remembers that, so the next start turns it on again.
+- **What is left is iOS:** Spotlight holds the lookup until it has written the notification (`Stalling qid=` in searchd's log). That is usually well under a second, but took 9 to 12 seconds a few times on iOS 27.2. Asking again does not help, because it waits in the same line.
 
 ## Things that took a while to find out
 
@@ -158,7 +179,7 @@ iOS's debug service refuses new connections from the loopback VPN while Mobile D
 - **Frameworks "not found" while linking SwiftUI.** Add `System/Library/SubFrameworks` with `-Fsystem`.
 - **"Unable to type-check in reasonable time"** in SwiftUI code that looks simple. Split the view, and wrap every toolbar button in a `ToolbarItem`.
 - **App groups.** Free accounts get at most one, and Apple refused every name tried here. xtool also gives every part of the app its own keychain group. So XLauncher talks to its widget over a loopback connection.
-- **`X-Apple-I-MD-M` not found.** The public server xtool uses for Apple sign-in data is down. See [xtool #525](https://github.com/xtool-org/xtool/issues/525).
+- **`X-Apple-I-MD-M` not found.** The public server xtool uses for Apple sign-in data is down. See [xtool #525](https://github.com/xtool-org/xtool/issues/525). xtool 1.26.0 uses another one, and `XTL_OMNISETTE_URL` sets your own.
 - **NSBundle in the helper process.** iOS refuses to run code from XLauncher's folder there. LiveContainer works around it for what an app links or `dlopen`s, not for `NSBundle load`, so Unity games quit at once. `Guest/Bundles.m` fixes that.
 - **A helper process must call `exit`.** Returning from its entry point counts as a crash.
 - **Screenshots over USB.** iOS answers only one per connection.

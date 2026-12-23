@@ -12,6 +12,8 @@ void XLSignApp(NSString *bundlePath, BOOL isNew, void (^finished)(NSString *_Nul
 BOOL XLHasCertificate(void);
 /// Signs an app folder with the imported certificate and the profiles inside it, to install it with iOS. Nil when it worked.
 NSString *_Nullable XLSignForInstall(NSString *app);
+/// Signs one library with the imported certificate, so that apps inside XLauncher can load it. Nil when it worked.
+NSString *_Nullable XLSignLibrary(NSString *path);
 /// The imported certificate in DER form, to find it on the Apple account. Nil when there is none.
 NSData *_Nullable XLCertificateDER(void);
 /// Returns what went wrong, or nil.

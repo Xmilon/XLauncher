@@ -376,7 +376,10 @@ async fn start() -> Result<(), Any> {
     // tools/phone sets XL_WIFI, addresses with ports, when the iPhone is not on USB.
     let wifi = std::env::var("XL_WIFI").unwrap_or_default();
     if !wifi.is_empty() { return run_commands(wifi_phone(&wifi).await?, &arguments).await; }
-    let provider = provider().await?;
+    let provider = match provider().await {
+        Err(_) if arguments == ["device", "state"] => { println!("{}", serde_json::json!({"state": "no_cable"})); return Ok(()); }
+        other => other?,
+    };
     match (arguments.first().map(String::as_str), arguments.get(1)) {
         (Some("pair"), Some(path)) => return pair(&provider, path).await,
         (Some("device"), _) => return device::run(&provider, &arguments[1..]).await,

@@ -6,7 +6,7 @@
 typedef uint32_t XLCSFlags;
 typedef struct CF_BRIDGED_TYPE(id) __SecCode *XLStaticCodeRef;
 typedef struct CF_BRIDGED_TYPE(id) __SecCodeSigner *XLCodeSignerRef;
-extern const CFStringRef kSecCodeSignerIdentity, kSecCodeSignerEntitlements;
+extern const CFStringRef kSecCodeSignerIdentity, kSecCodeSignerEntitlements, kSecCodeSignerIdentifier;
 OSStatus SecCodeSignerCreate(CFDictionaryRef parameters, XLCSFlags flags, XLCodeSignerRef *signer);
 OSStatus SecCodeSignerAddSignatureWithErrors(XLCodeSignerRef signer, XLStaticCodeRef code, XLCSFlags flags, CFErrorRef *errors);
 OSStatus SecStaticCodeCreateWithPathAndAttributes(CFURLRef path, XLCSFlags flags, CFDictionaryRef attributes, XLStaticCodeRef *code);
@@ -31,12 +31,13 @@ static NSData *XLEntitlementBlob(NSDictionary *entitlements) {
     return blob;
 }
 
-static NSString *XLSignOne(NSString *path, SecIdentityRef identity, NSDictionary *entitlements) {
+static NSString *XLSignOne(NSString *path, SecIdentityRef identity, NSDictionary *entitlements, NSString *identifier) {
     XLStaticCodeRef code = NULL;
     OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)[NSURL fileURLWithPath:path], 0, NULL, &code);
     if (status != errSecSuccess) return [NSString stringWithFormat:@"%@: not code (%d)", path.lastPathComponent, (int)status];
     NSMutableDictionary *parameters = [@{(__bridge id)kSecCodeSignerIdentity: (__bridge id)identity} mutableCopy];
     if (entitlements) parameters[(__bridge id)kSecCodeSignerEntitlements] = XLEntitlementBlob(entitlements);
+    if (identifier) parameters[(__bridge id)kSecCodeSignerIdentifier] = identifier;
     XLCodeSignerRef signer = NULL;
     status = SecCodeSignerCreate((__bridge CFDictionaryRef)parameters, 0, &signer);
     CFErrorRef error = NULL;
@@ -63,6 +64,13 @@ static SecIdentityRef XLImportedIdentity(NSString **error) {
     return (SecIdentityRef)CFAutorelease(CFRetain(identity));
 }
 
+NSString *XLSignLibrary(NSString *path) {
+    NSString *problem = nil;
+    SecIdentityRef identity = XLImportedIdentity(&problem);
+    // Outside an installed app iOS only accepts code that carries the ID the profile is for: XLauncher's.
+    return identity ? XLSignOne(path, identity, nil, NSBundle.mainBundle.bundleIdentifier) : problem;
+}
+
 NSData *XLCertificateDER(void) {
     NSString *error = nil;
     SecIdentityRef identity = XLImportedIdentity(&error);
@@ -87,14 +95,14 @@ NSString *XLSignForInstall(NSString *app) {
     [libraries sortUsingComparator:deepestFirst];
     [bundles sortUsingComparator:deepestFirst];
     for (NSString *library in libraries) {
-        NSString *error = XLSignOne([app stringByAppendingPathComponent:library], identity, nil);
+        NSString *error = XLSignOne([app stringByAppendingPathComponent:library], identity, nil, nil);
         if (error) return error;
     }
     for (NSString *bundle in [bundles arrayByAddingObject:@""]) {
         NSString *path = [app stringByAppendingPathComponent:bundle];
         NSDictionary *entitlements = XLProfileEntitlements(path);
         if (!entitlements) return [NSString stringWithFormat:@"%@ has no profile.", path.lastPathComponent];
-        NSString *error = XLSignOne(path, identity, entitlements);
+        NSString *error = XLSignOne(path, identity, entitlements, nil);
         if (error) return error;
     }
     return nil;

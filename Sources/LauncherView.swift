@@ -17,7 +17,6 @@ struct LauncherView: View {
                 } else if let busy = launcher.busy { BusyView(text: busy) }
             }
             .task {
-                OpenAppsActivity.start()
                 // A renewal moves the expiry date, so move the reminders with it.
                 if reminders { _ = await Reminders.set(true, expires: launcher.signing?.expires) }
             }

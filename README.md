@@ -31,6 +31,7 @@ A free Apple account lets you have three apps of your own on an iPhone. XLaunche
 - **JIT** for emulators and games that support it, with the debugger built in. Switch it in the touch-and-hold menu
 - **Unity games** such as Terraria
 - **Permissions** for each app: camera, microphone, location, photos and more
+- **Tweaks**: add `.deb` files that change how an app looks or works, in the app's settings (touch and hold it) or from a Linux computer with [iosxinject](docs/DEVELOPING.md#tweaks). Switch them off or remove them again there. A tweak can see everything the app can, so only add ones you trust. Ones that need a jailbreak do not work
 - **Home Screen icons** that open your apps directly: **Settings > Home Screen icons**, three taps for each app. Also widgets with news from your apps, and reminders before your apps expire
 - **Updates itself**: when a new version is out, the Apps page and a notification say so. It downloads, shows what's new and installs on the iPhone, no computer needed. This uses the JIT setup below; without it, update from the computer as when renewing
 - **Renews itself**: sign in once with your Apple account (in the **Updater**, or when XLauncher asks), and it renews its 7 days on the iPhone when 2 days are left. Uses the JIT setup too; renewing from the computer still works. Developers who use xtool can skip the password: `tools/phone signin` hands XLauncher the PC's sign-in instead

@@ -55,6 +55,10 @@ enum LiveContainer {
 
     static let installer = IPAInstaller(unpack: { try await unpack($0, to: $1) }, sign: { try await sign($0, isNew: $1) })
 
+    static let tweaks = Tweaks(unpack: { try await unpack($0, to: $1) }, sign: { library in
+        if let error = XLSignLibrary(library.path) { throw InstallError("Could not sign the tweak: \(error)") }
+    })
+
     private static func take(_ key: String) -> Any? {
         defer { UserDefaults.standard.removeObject(forKey: key) }
         return UserDefaults.standard.object(forKey: key)

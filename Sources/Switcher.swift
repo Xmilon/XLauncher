@@ -151,6 +151,7 @@ import UIKit
         if withJIT { scene.onStart = { [weak scene] in if let scene { JIT.attach(to: scene.pid, script: app.jitScript) } } }
         scene.onExit = { [weak self, weak tile] in
             guard let self, let tile else { return }
+            Crashes.save(app, message: nil)
             self.close(tile)
             guard let card, card.activationState != .background, tiles.isEmpty else { return } // away: it opens again when its card comes back (Cards.appeared)
             if cameBack.timeIntervalSinceNow > -2 {
@@ -162,6 +163,7 @@ import UIKit
             }
         }
         scene.onError = { [weak self, weak tile] message in
+            Crashes.save(app, message: message)
             if let tile { self?.close(tile) }
             self?.report("\(app.name) stopped: \(message)")
         }

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Stands in for `phone-control`, to try iosxinject without an iPhone:
+
+    IOSXINJECT_BACKEND=check/fake-backend cargo run
+
+It remembers its apps in $FAKE_DIR (default: iosxinject-fake in the temporary folder).
+Write there while the app runs, to see what it does:
+    echo locked > $FAKE_DIR/state     no_cable, untrusted, no_xlauncher, debug_off, ready
+    echo fail > $FAKE_DIR/tweak       every change fails; "crash": the program breaks; "ok"
+"""
+import io, json, os, pathlib, sys, tarfile, tempfile, time
+
+DIR = pathlib.Path(os.environ.get("FAKE_DIR") or pathlib.Path(tempfile.gettempdir()) / "iosxinject-fake")
+DIR.mkdir(parents=True, exist_ok=True)
+APPS = DIR / "apps.json"
+FIRST = [
+    {"folder": "com.spotify.client.app", "name": "Spotify", "bundle": "com.spotify.client", "version": "9.1.0",
+     "running": True, "usage": {"memory": 135, "cpu": 8.5}, "tweaks": [
+         {"id": "com.xmilon.littlerobot", "name": "Little Robot", "version": "1.0", "author": "xmilon",
+          "about": "A small robot with headphones that walks on the bar and nods to the music.", "on": True},
+         {"id": "org.example.lyrics", "name": "Lyrics Plus", "version": "2.3", "author": "Someone",
+          "about": "Shows the words of every song.", "on": False}]},
+    {"folder": "com.google.ios.youtube.app", "name": "YouTube", "bundle": "com.google.ios.youtube", "version": "20.1.3",
+     "running": False, "usage": None, "tweaks": []},
+    {"folder": "org.videolan.vlc-ios.app", "name": "VLC", "bundle": "org.videolan.vlc-ios", "version": "3.6.4",
+     "running": False, "usage": None, "tweaks": []},
+]
+
+
+def read(name, default):
+    return (DIR / name).read_text().strip() if (DIR / name).exists() else default
+
+
+def say(**line):
+    print(json.dumps(line), flush=True)
+
+
+def control(path):
+    """The fields of a .deb, read as simply as XLauncher does: no zstd."""
+    data, at, members = pathlib.Path(path).read_bytes(), 8, {}
+    while at < len(data):
+        size = int(data[at + 48:at + 58])
+        members[data[at:at + 16].decode().strip().rstrip("/")] = data[at + 60:at + 60 + size]
+        at += 60 + size + size % 2
+    if any(name.endswith(".zst") for name in members):
+        return None
+    packed = next(data for name, data in members.items() if name.startswith("control.tar"))
+    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
+        text = next(tar.extractfile(m).read().decode() for m in tar if m.name.strip("./") == "control")
+    return dict(line.split(": ", 1) for line in text.splitlines() if ": " in line and line[0] != " ")
+
+
+def tweak(args, apps):
+    what = args[0]
+    folder = args[2] if what == "install" else args[1]
+    app = next((a for a in apps if a["folder"] == folder), None)
+    if not app:
+        return say(ok=False, error="This app is not in XLauncher.")
+    mode = read("tweak", "ok")
+    for step in ["Copying", "Signing", "Restarting XLauncher", "Checking that it loaded"]:
+        say(step=step)
+        time.sleep(float(os.environ.get("FAKE_SECONDS", "1")))
+        if mode == "crash" and step == "Signing":
+            sys.exit("thread 'main' panicked: usbmuxd closed the connection")
+    if mode == "fail":
+        # The IDs are made up; the saved log must not show them.
+        log = [f"dyld: loading /tweaks/part{n}.dylib" for n in range(40)]
+        log += ["device 00008130-001A2B3C4D5E6F70", "signed as XTL-AB12CD34EF.com.example.XLauncher",
+                "dyld: Symbol not found: _MSHookMessageEx"]
+        return say(ok=False, error="The app closed right after it started.", log=log)
+    if what == "install":
+        fields = control(args[1])
+        if not fields:
+            return say(ok=False, error="XLauncher cannot unpack zstd.")
+        new = {"id": fields["Package"], "name": fields.get("Name", fields["Package"]), "version": fields.get("Version"),
+               "author": fields.get("Author"), "about": fields.get("Description"), "on": True}
+        app["tweaks"] = [t for t in app["tweaks"] if t["id"] != new["id"]] + [new]
+    elif what == "remove":
+        app["tweaks"] = [t for t in app["tweaks"] if t["id"] != args[2]]
+    else:
+        for t in app["tweaks"]:
+            if t["id"] == args[2]:
+                t["on"] = what == "on"
+    for other in apps:
+        other["running"] = other is app
+        other["usage"] = {"memory": 120, "cpu": 4} if other is app else None
+    APPS.write_text(json.dumps(apps))
+    say(ok=True, warnings=["This tweak was made for an older iOS."] if what == "install" else [])
+
+
+def main():
+    args = sys.argv[1:]
+    apps = json.loads(APPS.read_text()) if APPS.exists() else FIRST
+    state = read("state", "ready")
+    if args == ["device", "state"]:
+        if state == "no_cable":
+            return say(state=state, name=None, model=None, ios=None, battery=None, charging=None, developer=None)
+        say(state=state, name="My iPhone", model="iPhone16,2", ios="27.2", battery=45, charging=True, developer=True)
+    elif args == ["device", "apps"]:
+        print(json.dumps(apps))
+    elif args[:2] == ["device", "tweak"]:
+        tweak(args[2:], apps)
+    else:
+        sys.exit(f"unknown command: {args}")
+
+
+main()
