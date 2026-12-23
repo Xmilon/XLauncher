@@ -4,7 +4,9 @@ import UIKit
 /// with a swipe, and the overview shows them as tiles above a dock with Home.
 /// JIT apps too: XLauncher attaches the debugger to their process (JIT.attach).
 @MainActor final class Switcher: UIViewController, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
+    /// XLauncher's own. With iOS cards each app has one more, in its own window (Cards.swift).
     static let shared = Switcher()
+    private static var all: [Switcher] { [shared] + Cards.all }
     /// Settings > Keep apps open. On until the user turns it off.
     static var isOn: Bool { UserDefaults.standard.object(forKey: "keepAppsOpen") as? Bool ?? true }
     /// Settings > Show open apps: a swipe from the side instead of the icon or bar.
@@ -39,19 +41,23 @@ import UIKit
 
     /// Once per start, before the first app opens here.
     func prepare() async throws {
-        guard !isPrepared else { return }
+        guard !Self.isPrepared else { return }
         let error: String? = await withCheckedContinuation { continuation in
             XLRunHelper(["mode": "allow-signed"], { @Sendable _ in }, { @Sendable in continuation.resume(returning: $0) })
         }
         if let error { throw InstallError(error) }
-        isPrepared = true
+        Self.isPrepared = true
     }
 
-    private var isPrepared = false
+    private static var isPrepared = false
     var onError: ((String) -> Void)?
-    var openIDs: [String] { tiles.map(\.app.id) }
+    var openIDs: [String] { Self.all.flatMap(\.openHere) }
+    var openHere: [String] { tiles.map(\.app.id) }
+    static func holding(_ id: String) -> Switcher? { all.first { $0.openHere.contains(id) } }
+    /// Nothing covers XLauncher's own screen.
+    var showsLauncher: Bool { !isShown && window?.windowScene?.activationState != .background }
     /// For Settings > Developer > Debug info.
-    var openApps: [(app: IPAApp, pid: Int32)] { tiles.map { ($0.app, $0.scene.pid) } }
+    var openApps: [(app: IPAApp, pid: Int32)] { Self.all.flatMap(\.tiles).map { ($0.app, $0.scene.pid) } }
     private var tiles: [Tile] = []
     /// Apps given a moment to save before they stop. Opening one again now would start a second copy on the same data.
     private var closing: Set<String> = []
@@ -59,6 +65,10 @@ import UIKit
     /// What the screen turns to before an app that cannot start in the current orientation.
     private var turning: UIInterfaceOrientationMask?
     private var window: UIWindow?
+    /// The iOS card this is for, or nil in XLauncher's own window.
+    private var card: UIWindowScene?
+    private var isCard = false
+    private var cameBack = Date.distantPast
     private(set) var isShown = false
     private var isOverview = false
     private var isActive = true
@@ -79,6 +89,8 @@ import UIKit
     private var dimming: DispatchWorkItem?
     /// Takes the swipe at the side, and what follows the finger there.
     private let edge = UIView()
+    /// The opposite side, only in a card. Swiping from the left edge then no longer goes back inside the app.
+    private let otherEdge = UIView()
     /// The side with the USB port when the phone lies sideways, away from the island. Upright: the right, because the left is for going back in an app.
     private var edgeIsLeft: Bool { view.window?.windowScene?.effectiveGeometry.interfaceOrientation == .landscapeLeft }
     private let edgeBubble = UIImageView(image: UIImage(systemName: "square.grid.2x2.fill"))
@@ -103,9 +115,14 @@ import UIKit
 
     func open(_ app: IPAApp, withJIT: Bool = false) {
         if let index = tiles.firstIndex(where: { $0.app.id == app.id }) { current = index; show(overview: false); return }
-        if closing.contains(app.id) { report("\(app.name) is still closing. Try again in a moment."); return }
+        if closing.contains(app.id) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.open(app, withJIT: withJIT) }
+            return
+        }
         guard turning == nil else { return }
         showWindow()
+        cameUp = .now
+        showLaunchIcon(of: app)
         if fits(app.orientationMask) { start(app, withJIT: withJIT); return }
         // Turn first: games such as Terraria crash when their first frame is in an orientation they do not have.
         turning = app.orientationMask
@@ -114,7 +131,7 @@ import UIKit
         Task {
             for _ in 0..<30 where !fits(app.orientationMask) { try? await Task.sleep(for: .seconds(0.05)) }
             turning = nil
-            view.backgroundColor = nil
+            view.backgroundColor = isCard ? .black : nil
             start(app, withJIT: withJIT)
         }
     }
@@ -132,7 +149,18 @@ import UIKit
         }
         let tile = Tile(app: app, scene: scene, withJIT: withJIT)
         if withJIT { scene.onStart = { [weak scene] in if let scene { JIT.attach(to: scene.pid, script: app.jitScript) } } }
-        scene.onExit = { [weak self, weak tile] in if let tile { self?.close(tile) } }
+        scene.onExit = { [weak self, weak tile] in
+            guard let self, let tile else { return }
+            self.close(tile)
+            guard let card, card.activationState != .background, tiles.isEmpty else { return } // away: it opens again when its card comes back (Cards.appeared)
+            if cameBack.timeIntervalSinceNow > -2 {
+                // iOS stopped it while it was away, which shows only now: open it again, as iOS does with a real app.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { Cards.reopen(card) }
+            } else {
+                // It quit: to the Home Screen, like a real app.
+                UIApplication.shared.perform(NSSelectorFromString("suspend"))
+            }
+        }
         scene.onError = { [weak self, weak tile] message in
             if let tile { self?.close(tile) }
             self?.report("\(app.name) stopped: \(message)")
@@ -145,9 +173,76 @@ import UIKit
 
     func showOverview() { show(overview: true) }
 
+    // MARK: iOS cards
+
+    /// Also when iOS made the window again: it drops windows to save memory while their apps go on.
+    func attach(to scene: UIWindowScene) {
+        isCard = true
+        card = scene
+        window?.rootViewController = nil
+        window = nil
+        isShown = true
+        showWindow()
+        showLaunchIcon(of: Cards.app(in: scene.session))
+        UIView.performWithoutAnimation { arrange() }
+        update()
+    }
+
+    /// In place of an app that is not running.
+    func note(_ text: String) {
+        note = text
+        arrange()
+    }
+
+    /// The app's icon and name on its card. iOS calls every card XLauncher: only iPads show a window's own title there.
+    private let tag = UIButton(configuration: .filled())
+
+    /// When this card last came up. iOS also makes it inactive for a moment then, and the tag is only for leaving.
+    private var cameUp = Date.distantPast
+    /// In the middle of the card until its app draws, like when a real app starts.
+    private let launchIcon = UIImageView()
+
+    private func showLaunchIcon(of app: IPAApp?) {
+        guard isCard, let app else { return }
+        launchIcon.image = app.icon.flatMap { UIImage(contentsOfFile: $0.path) }
+    }
+
+    private func showTag(_ on: Bool) {
+        if on, let tile = tiles.first {
+            let area = CGRect(x: 0, y: 0, width: 26, height: 26)
+            tag.configuration?.title = tile.app.name
+            tag.configuration?.image = UIGraphicsImageRenderer(bounds: area).image { _ in
+                UIBezierPath(roundedRect: area, cornerRadius: 6).addClip()
+                tile.icon?.draw(in: area)
+            }
+            tag.frame.size = tag.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            tag.frame.origin = CGPoint(x: view.safeAreaInsets.left + 14, y: view.safeAreaInsets.top + 4)
+            view.bringSubviewToFront(tag)
+        }
+        UIView.animate(withDuration: 0.2) { self.tag.alpha = on && !self.tiles.isEmpty ? 1 : 0 }
+    }
+
+    private var note = "" { didSet { empty.text = isCard ? note : "No open apps" } }
+
+    static func close(_ id: String) {
+        for switcher in all { if let tile = switcher.tiles.first(where: { $0.app.id == id }) { switcher.close(tile) } }
+    }
+
+    func closeHere() { tiles.forEach(close) }
+
+    func leaveCard() {
+        Task {
+            do { try await Cards.showLauncher() } catch {
+                let alert = UIAlertController(title: "Could not switch to XLauncher", message: "\(error.localizedDescription)\n\nIts card is in the app switcher: swipe up from the bottom and hold.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+                present(alert, animated: true)
+            }
+        }
+    }
+
     /// The overview then shows apps in the background as they draw themselves, which is usually nothing.
     func clearSnapshots() {
-        for tile in tiles {
+        for tile in Self.all.flatMap(\.tiles) {
             tile.snapshot?.removeFromSuperview()
             tile.snapshot = nil
         }
@@ -155,12 +250,13 @@ import UIKit
 
     /// Before XLauncher's process restarts into another app, which would stop these without warning.
     func closeAll() async {
-        guard !tiles.isEmpty else { return }
-        tiles.forEach(close)
+        guard !openIDs.isEmpty else { return }
+        Self.all.forEach { $0.closeHere() }
         try? await Task.sleep(for: .seconds(0.6))
     }
 
     func goHome() {
+        if isCard { leaveCard(); return }
         guard isShown else { window?.isHidden = true; return } // an app that never started leaves the window open
         view.endEditing(true)
         isShown = false
@@ -173,6 +269,7 @@ import UIKit
 
     /// XLauncher's alerts show in its own window, below this one.
     private func report(_ message: String) {
+        if isCard { note(message + "\n\nTap to open it again."); return }
         goHome()
         onError?(message)
     }
@@ -211,7 +308,9 @@ import UIKit
             [tile.view, tile.title, tile.close].forEach { $0.removeFromSuperview() }
             self.closing.remove(tile.app.id)
         }
-        if tiles.isEmpty { goHome(); OpenAppsActivity.end() } else { update() }
+        if tiles.isEmpty, !isCard { goHome() } else { update() }
+        Self.shareOpenApps() // a window iOS took away is not in all
+        if openIDs.isEmpty { OpenAppsActivity.end() }
     }
 
     private func step(_ by: Int) {
@@ -231,14 +330,25 @@ import UIKit
     // MARK: State
 
     /// Shows the current state and tells each app whether it is on screen.
+    /// Nothing opened in this card for a while and no message explains why.
+    private func leaveIfEmpty() {
+        guard isCard, tiles.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, let card, tiles.isEmpty, turning == nil, note.isEmpty, card.activationState == .foregroundActive, card.delegate is CardScene else { return }
+            if Launcher.shared.busy == nil { Cards.showLauncher(in: card) } else { leaveIfEmpty() }
+        }
+    }
+
     private func update() {
-        OpenAppsActivity.show(tiles.map(\.app), current: current)
+        leaveIfEmpty()
+        showActivity()
         if isOverview { fillDock() }
         animate { self.arrange() }
         for (index, tile) in tiles.enumerated() {
             let foreground = isActive && isShown && !isOverview && index == current
             // iOS's own snapshot, because drawing an app from another process into an image comes out black.
-            if isActive, tile.scene.foreground, !foreground, let picture = tile.scene.controller.view.snapshotView(afterScreenUpdates: false) {
+            // Also as XLauncher leaves the screen: iOS then takes its picture for the app switcher, and the app itself is blank by then.
+            if tile.scene.foreground, !foreground, let picture = tile.scene.controller.view.snapshotView(afterScreenUpdates: false) {
                 tile.snapshot?.removeFromSuperview()
                 let framed = Picture(picture)
                 framed.frame = tile.view.bounds
@@ -254,6 +364,17 @@ import UIKit
             tile.scene.foreground = foreground
         }
         turn()
+    }
+
+    private static func shareOpenApps() {
+        let ids = Set(shared.openIDs)
+        if Launcher.shared.openIDs != ids { Launcher.shared.openIDs = ids }
+    }
+
+    private func showActivity() {
+        Self.shareOpenApps()
+        let tiles = Self.all.flatMap(\.tiles), shown = self.tiles.indices.contains(current) ? self.tiles[current] : nil
+        OpenAppsActivity.show(tiles.map(\.app), current: tiles.firstIndex { $0 === shown } ?? 0)
     }
 
     private func turn() {
@@ -279,7 +400,9 @@ import UIKit
     // MARK: Views
 
     private func showWindow() {
-        if window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+        // iOS drops windows it does not show to save memory, with everything in them.
+        if let scene = window?.windowScene, !UIApplication.shared.connectedScenes.contains(scene) { window?.rootViewController = nil; window = nil }
+        if window == nil, let scene = card ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { !Cards.isCard($0.session) }) {
             let window = UIWindow(windowScene: scene)
             window.rootViewController = self
             window.windowLevel = .normal + 1
@@ -298,16 +421,27 @@ import UIKit
         backdrop.contentView.backgroundColor = accent.withAlphaComponent(0.18)
         backdrop.contentView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tappedOutside)))
         view.addSubview(backdrop)
+        if isCard {
+            view.backgroundColor = .black
+            launchIcon.frame = CGRect(x: view.bounds.midX - 45, y: view.bounds.midY - 45, width: 90, height: 90)
+            launchIcon.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+            launchIcon.layer.cornerRadius = 20
+            launchIcon.layer.cornerCurve = .continuous
+            launchIcon.clipsToBounds = true
+            view.insertSubview(launchIcon, belowSubview: backdrop)
+        }
 
         header.text = "Open apps"
         header.font = .preferredFont(forTextStyle: .title2).withTraits(.traitBold)
         header.adjustsFontForContentSizeCategory = true
         header.textColor = .white
         header.accessibilityTraits = .header
-        empty.text = "No open apps"
+        empty.text = isCard ? note : "No open apps"
         empty.font = .preferredFont(forTextStyle: .body)
         empty.adjustsFontForContentSizeCategory = true
         empty.textColor = .secondaryLabel
+        empty.numberOfLines = 0
+        empty.textAlignment = .center
         empty.overrideUserInterfaceStyle = .dark
 
         closeAll.configuration?.title = "Close all"
@@ -370,8 +504,10 @@ import UIKit
         ]
         pill.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tappedPill)))
         pill.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swipePill)))
-        edge.backgroundColor = UIColor(white: 0, alpha: 0.02) // like the tile covers
-        edge.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swipeEdge)))
+        for side in [edge, otherEdge] {
+            side.backgroundColor = UIColor(white: 0, alpha: 0.02) // like the tile covers
+            side.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swipeEdge)))
+        }
         edge.isAccessibilityElement = true
         edge.accessibilityLabel = "Open apps"
         edge.accessibilityHint = "Shows all open apps."
@@ -383,7 +519,7 @@ import UIKit
         edgeBubble.backgroundColor = accent
         edgeBubble.layer.cornerRadius = 24
         edgeBubble.alpha = 0
-        [header, empty, closeAll, dock, pill, edge, edgeBubble].forEach(view.addSubview)
+        [header, empty, closeAll, dock, pill, edge, otherEdge, edgeBubble].forEach(view.addSubview)
 
         let center = NotificationCenter.default
         center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
@@ -395,15 +531,41 @@ import UIKit
             }
         }
         // Apps must hear that they went to the background, or they do not save.
-        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isActive = false; self?.update(); OpenAppsActivity.leftScreen() }
+        for (name, active) in [(UIScene.didEnterBackgroundNotification, false), (UIScene.willEnterForegroundNotification, true)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let scene = (note.object as? UIScene).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let own = self.window?.windowScene, ObjectIdentifier(own) == scene else { return }
+                    self.isActive = active
+                    if active { self.cameBack = .now; self.cameUp = .now }
+                    self.update()
+                    if self.isCard { self.showTag(!active) } // iOS now takes its picture for the app switcher
+                }
+            }
         }
-        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isActive = true; self?.update() }
+        if isCard {
+            tag.configuration?.cornerStyle = .capsule
+            tag.configuration?.baseBackgroundColor = UIColor(white: 0.12, alpha: 0.92)
+            tag.configuration?.baseForegroundColor = .white
+            tag.configuration?.imagePadding = 8
+            tag.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 8, bottom: 7, trailing: 14)
+            tag.isUserInteractionEnabled = false
+            tag.accessibilityElementsHidden = true
+            tag.alpha = 0
+            view.addSubview(tag)
+            for (name, away) in [(UIScene.willDeactivateNotification, true), (UIScene.didActivateNotification, false)] {
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let scene = (note.object as? UIScene).map(ObjectIdentifier.init)
+                    MainActor.assumeIsolated {
+                        guard let self, let own = self.window?.windowScene, ObjectIdentifier(own) == scene else { return }
+                        self.showTag(away && self.cameUp.timeIntervalSinceNow < -3)
+                    }
+                }
+            }
         }
         // iOS can refuse a new Live Activity until XLauncher is fully in front.
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if let self { OpenAppsActivity.show(self.tiles.map(\.app), current: self.current) } }
+            MainActor.assumeIsolated { if let self, self.isActive, !self.tiles.isEmpty { self.showActivity() } }
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.arrange() }
     }
@@ -420,10 +582,12 @@ import UIKit
         tile.view.bounds = view.bounds
         tile.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         tile.view.clipsToBounds = true
-        tile.view.backgroundColor = .black
+        tile.view.backgroundColor = isCard ? .clear : .black // a card shows the app's icon until the app draws
         tile.view.layer.cornerCurve = .continuous
-        tile.view.alpha = 0
-        tile.view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        if !isCard { // iOS already animates a card
+            tile.view.alpha = 0
+            tile.view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        }
         view.insertSubview(tile.view, belowSubview: header)
         addChild(tile.scene.controller)
         tile.scene.controller.view.frame = tile.view.bounds
@@ -503,19 +667,22 @@ import UIKit
 
     private func arrange() {
         let safe = view.safeAreaInsets, width = view.bounds.width
-        backdrop.alpha = isOverview ? 1 : 0
+        backdrop.alpha = isOverview || (isCard && tiles.isEmpty && !note.isEmpty) ? 1 : 0
         header.alpha = isOverview && !tiles.isEmpty ? 1 : 0
-        empty.alpha = isOverview && tiles.isEmpty ? 1 : 0
+        empty.alpha = (isOverview || isCard) && tiles.isEmpty ? 1 : 0
         closeAll.alpha = isOverview && !tiles.isEmpty ? 1 : 0
         dock.alpha = isOverview ? 1 : 0
         let inApp = isShown && !isOverview && !tiles.isEmpty
-        pill.alpha = inApp && !Self.usesSwipe ? 1 : 0
-        edge.isHidden = !inApp || !Self.usesSwipe
+        let swipes = Self.usesSwipe || isCard // a card shows no button, to look like any app
+        pill.alpha = inApp && !swipes ? 1 : 0
+        edge.isHidden = !inApp || !swipes
         edge.frame = CGRect(x: edgeIsLeft ? 0 : width - 16, y: 0, width: 16, height: view.bounds.height)
+        otherEdge.isHidden = !inApp || !isCard
+        otherEdge.frame = CGRect(x: edgeIsLeft ? width - 16 : 0, y: 0, width: 16, height: view.bounds.height)
         header.frame = CGRect(x: safe.left + 20, y: safe.top + 20, width: width - safe.left - safe.right - 40, height: header.font.lineHeight)
         closeAll.frame.size = closeAll.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         closeAll.center = CGPoint(x: width - safe.right - 20 - closeAll.frame.width / 2, y: header.center.y)
-        empty.sizeToFit()
+        empty.bounds.size = empty.sizeThatFits(CGSize(width: width - 60, height: .infinity))
         empty.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         dockRow.frame.size = dockRow.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         let dockWidth = min(dockRow.frame.width + 24, width - safe.left - safe.right - 40)
@@ -632,7 +799,8 @@ import UIKit
 
     @objc private func tappedPill() {
         haptic.impactOccurred()
-        showOverview()
+        // iOS shows the open apps itself; more than one is in here only when it could not be reached.
+        if isCard, tiles.count < 2 { leaveCard() } else { showOverview() }
     }
 
     /// Sideways follows the finger to the next app; away from the edge (down from the island) opens the overview.
@@ -666,16 +834,16 @@ import UIKit
 
     /// Like Android's gesture: a bubble follows the finger, and letting go far enough in opens the overview.
     @objc private func swipeEdge(_ pan: UIPanGestureRecognizer) {
-        let inward: CGFloat = edgeIsLeft ? 1 : -1
+        let fromLeft = pan.view?.frame.minX == 0, inward: CGFloat = fromLeft ? 1 : -1
         let pull = min(max(pan.translation(in: view).x * inward, 0), 90), isFar = pull > 45
         switch pan.state {
         case .changed:
             if isFar, edgeBubble.alpha < 1 { haptic.impactOccurred() }
             edgeBubble.alpha = isFar ? 1 : pull / 90
-            edgeBubble.center = CGPoint(x: edgeIsLeft ? pull - 24 : view.bounds.width + 24 - pull, y: pan.location(in: view).y)
+            edgeBubble.center = CGPoint(x: fromLeft ? pull - 24 : view.bounds.width + 24 - pull, y: pan.location(in: view).y)
         case .ended, .cancelled, .failed:
             UIView.animate(withDuration: 0.2) { self.edgeBubble.alpha = 0 }
-            if pan.state == .ended, isFar || pan.velocity(in: view).x * inward > 400 { showOverview() }
+            if pan.state == .ended, isFar || pan.velocity(in: view).x * inward > 400 { tappedPill() }
         default: break
         }
     }
@@ -718,7 +886,7 @@ import UIKit
     // MARK: Overview gestures
 
     @objc private func tappedOutside() {
-        if tiles.isEmpty { goHome() } else { show(overview: false) }
+        if isCard, tiles.isEmpty, let card { Cards.reopen(card) } else if tiles.isEmpty { goHome() } else { show(overview: false) }
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {

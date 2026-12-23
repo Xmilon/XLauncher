@@ -1,5 +1,6 @@
 // Gives the IPA app JIT before its code starts, if it is turned on for this app in XLauncher.
 #import "Guest.h"
+@import UserNotifications;
 #import "../Debugger/XLHelper.h"
 
 @interface NSUserDefaults (LiveContainer)
@@ -59,6 +60,13 @@ __attribute__((constructor)) static void XLEnableJIT(void) {
     if (!link || ![NSFileManager.defaultManager removeItemAtPath:marker error:nil]) return;
     __block id observer = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [NSNotificationCenter.defaultCenter removeObserver:observer];
+        if ([link isEqual:@"quiet"]) { // an automation does it (Sources/JIT.swift)
+            UNMutableNotificationContent *content = [UNMutableNotificationContent new];
+            content.title = @"Mobile Data on";
+            content.interruptionLevel = UNNotificationInterruptionLevelPassive;
+            [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"XLauncherMobileData" content:content trigger:nil] withCompletionHandler:nil];
+            return;
+        }
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:link] options:@{} completionHandler:nil];
     }];
 }

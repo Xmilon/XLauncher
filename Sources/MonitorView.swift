@@ -21,13 +21,13 @@ struct MonitorView: View {
         .navigationTitle("Monitor")
         .task {
             while !Task.isCancelled {
-                if !Switcher.shared.isShown { monitor.read() } // an app can open over this screen
+                if Switcher.shared.showsLauncher { monitor.read() } // an app can open over this screen
                 try? await Task.sleep(for: .seconds(1))
             }
         }
         .task {
             while !Task.isCancelled {
-                if !Switcher.shared.isShown { await monitor.readBattery() }
+                if Switcher.shared.showsLauncher { await monitor.readBattery() }
                 try? await Task.sleep(for: .seconds(10))
             }
         }

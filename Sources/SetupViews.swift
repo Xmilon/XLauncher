@@ -51,6 +51,14 @@ struct JITView: View {
                 } header: { Text("1. Loopback VPN") } footer: {
                     Text("Lets this iPhone talk to its own debug service. Select loopback.yaml in Clash Mi and turn it on before opening an app with JIT.")
                 }
+                if #available(iOS 27, *) {
+                    Section {
+                        DisclosureGroup("How to set it up") { Text(JIT.automationSteps) }
+                        Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
+                    } header: { Text("Away from Wi-Fi, without seeing it") } footer: {
+                        Text("iOS blocks JIT and iOS cards on mobile data. XLauncher sends itself a hidden notification, and these two automations then turn Mobile Data off for a few seconds and on again. Nothing shows on the screen.")
+                    }
+                }
                 Section {
                     Link(destination: JIT.shortcut) { Label("Add XLauncher JIT shortcut", systemImage: "square.2.layers.3d") }
                     DisclosureGroup("What's inside") {

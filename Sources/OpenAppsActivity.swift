@@ -19,7 +19,11 @@ import UIKit
         var some = Array(apps.prefix(4))
         if current >= some.count { some[some.count - 1] = apps[current] }
         let state = OpenAppsAttributes.ContentState(
-            apps: some.map { .init(name: String($0.name.prefix(30)), link: AppLink.url(opening: $0.id), icon: icon(of: $0, limit: 2200 / some.count)) },
+            // iOS allows 4 KB in all. The current app's icon is the one in the Dynamic Island, so it gets the most.
+            apps: some.enumerated().map { index, app in
+                let limit = some.count == 1 ? 2200 : index == min(current, some.count - 1) ? 1100 : 1100 / (some.count - 1)
+                return .init(name: String(app.name.prefix(30)), link: AppLink.url(opening: app.id), icon: icon(of: app, limit: limit))
+            },
             count: apps.count, current: min(current, some.count - 1), theme: theme)
         then {
             // Lowest relevance: Spotify, VPNs and other apps' activities keep the island; ours takes what is left.

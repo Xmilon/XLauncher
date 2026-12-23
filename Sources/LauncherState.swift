@@ -16,8 +16,6 @@ struct LauncherState: Codable, Equatable {
     var ipas: [String: String]?
     /// Folder names, last opened first.
     var recent: [String]?
-    /// Folder names chosen for Home Screen icons. nil = every app.
-    var iconApps: [String]?
 
     /// Newest first. Keeps the last 500 entries.
     mutating func record(_ kind: LogEntry.Kind, _ text: String) {

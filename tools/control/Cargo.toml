@@ -11,7 +11,7 @@ crate-type = ["rlib", "staticlib"] # staticlib: for XLauncher itself (build.sh)
 base64 = "0.22"
 idevice = { git = "https://github.com/jkcoxson/idevice", rev = "49e95846aede47a819177fcd51fcfbf92f1087a1", features = [
     "usbmuxd", "core_device", "core_device_proxy", "display_stream", "dvt", "rsd", "tunnel_tcp_stack", "remote_pairing", "cryptexd",
-    "afc", "house_arrest", "crashreportcopymobile", "installation_proxy",
+    "afc", "house_arrest", "crashreportcopymobile", "installation_proxy", "springboardservices",
 ] }
 flate2 = "1.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

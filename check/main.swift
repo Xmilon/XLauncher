@@ -221,12 +221,8 @@ let signing = SigningInfo(profile: Data([0x30, 0x82, 0xFF]) + Data(plist.utf8) +
 precondition(signing.map { $0.expires.timeIntervalSince($0.signed) } == 7 * 86400)
 precondition(SigningInfo(profile: Data("junk".utf8)) == nil)
 
-// Home Screen profile
-let made = try HomeScreenProfile.make(icons: [.init(id: "a.app", name: "A", url: AppLink.url(opening: "a.app"), png: Data([1]))], bundleID: "b")
-let root = try PropertyListSerialization.propertyList(from: made, format: nil) as! [String: Any]
-let clips = root["PayloadContent"] as! [[String: Any]]
-precondition(clips.count == 1 && clips[0]["Icon"] as? Data == Data([1]))
-precondition(AppLink.app(in: URL(string: clips[0]["URL"] as! String)!) == "a.app")
+// The link behind a widget's app
+precondition(AppLink.app(in: AppLink.url(opening: "a.app")) == "a.app")
 
 // Theme color
 precondition(ThemeColor(rawValue: "0A84FF")?.rawValue == "0A84FF")

@@ -88,7 +88,7 @@ fn merge(a: Vec<Line>, b: Vec<Line>) -> Vec<Line> {
 }
 
 /// Ignores case, spaces, punctuation and letters that look alike.
-fn simple(text: &str) -> String {
+pub fn simple(text: &str) -> String {
     text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).map(|c| match c { '0' => 'o', '1' | 'l' => 'i', c => c }).collect()
 }
 

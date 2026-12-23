@@ -46,7 +46,9 @@ tools/phone do "open" "tap Settings" "until Running apps" "see"
 
 `see` prints every text on the screen with its position, and `tap TEXT`, `hold TEXT` and `until TEXT` find it themselves (with `tesseract`). That is faster than looking at pictures; use `shot` for how something looks. A missing text stops the rest of the run, so nothing gets tapped on the wrong screen: check with `until` that XLauncher is in front before you tap positions.
 
-Screenshots can show private things. Only keep shots of XLauncher and the apps in it. Ask the user to turn Debug mode off when you are done.
+`where` says in one line which app is in front (also one inside XLauncher) or which Home Screen page shows. `home` goes to the page that showed last, and to the first one only when pressed again there, so check before you tap positions. For up to 3 seconds after `home` iOS still names the app before, so `wait 3` first. `tree` prints every label, button and state (such as "Selected") of the app in front, exactly as iOS has them; it has no positions and lists what is scrolled away or covered too, so do not take it as proof that something can be tapped.
+
+Screenshots and `tree` can show private things. Only keep shots of XLauncher and the apps in it. Ask the user to turn Debug mode off when you are done.
 
 ## Claude on the iPhone
 
@@ -54,7 +56,7 @@ Screenshots can show private things. Only keep shots of XLauncher and the apps i
 
 ## Phone control without a computer
 
-Settings > Phone control starts the same control inside XLauncher: `Control/XLControl.swift` and `tools/control/src/ios.rs` become `XLControl.dylib`, which reaches iOS through the loopback VPN like JIT. It serves the tools of `tools/control/src/tools.json` over MCP on 127.0.0.1:7311, only with the token from the setup command. The same library hands the Home Screen icons to iOS and taps through Settings up to the passcode (`profile.rs`, English only). It plays silence to stay awake, which blocks installs: `InstallSignal` turns it off first. Test the logic with `cargo test --release` in `tools/control`.
+Settings > Phone control starts the same control inside XLauncher: `Control/XLControl.swift` and `tools/control/src/ios.rs` become `XLControl.dylib`, which reaches iOS through the loopback VPN like JIT. It serves the tools of `tools/control/src/tools.json` over MCP on 127.0.0.1:7311, only with the token from the setup command. It plays silence to stay awake, which blocks installs: `InstallSignal` turns it off first. Test the logic with `cargo test --release` in `tools/control`.
 
 ## VS Code extension
 
@@ -78,6 +80,8 @@ The full list is in [docs/DEVELOPING.md](docs/DEVELOPING.md#things-that-took-a-w
 
 - A helper process must call `exit`. Returning from its entry point counts as a crash.
 - iOS answers one screenshot per USB connection, and touches work only while the screen's video stream runs. `tools/phone` handles both.
+- Installing with `Sources/OpenAppIntent.swift` changed: keep `Sources/Metadata.appintents` in step, or Shortcuts loses the action.
+- Home Screen icons are App Shortcuts, never web clips from a profile, and links go to the window used last. Read [iOS cards and Mobile Data](docs/DEVELOPING.md#ios-cards) before changing either.
 - An install hangs while XLauncher is open or one of its apps still runs, such as music in the background. Go to the Home Screen, check that it really left, and pause the music first. `tools/renew/renew.sh` closes the apps itself.
 - Free accounts get no usable app group, so XLauncher talks to its widget over a loopback connection.
 - Every 7 days the signature runs out. Install again; never delete.

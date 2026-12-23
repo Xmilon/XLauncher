@@ -53,7 +53,8 @@ For generating code, see `Apps/Gloom/Sources/GloomCore/jit.c` and [StikJIT's gui
 | `Engine/` | Calls LiveContainer's unpacking and signing code |
 | `Guest/` | Added to every app inside: floating button, permission prompts, JIT, widget news |
 | `Debugger/` | Turns on JIT. Runs in LiveContainer's helper process, because a process cannot debug itself |
-| `Widget/` | The Home Screen widgets. `Metadata.appintents` is written by hand, because the Xcode tool that makes it only runs on a Mac |
+| `Sources/Metadata.appintents` | Describes the Open App action for Shortcuts (`OpenAppIntent.swift`). Written by hand, like the widget's |
+| `Widget/` | The Home Screen widgets. `Metadata.appintents` is written by hand, because the Xcode tool that makes it only runs on a Mac. `build.sh` stops when a type in it no longer exists |
 | `Apps/` | Example apps: Notes, Atlas (maps and weather), Gloom (a shooter that needs JIT), Tune (music that keeps playing in the background) |
 | `vendor/` | LiveContainer, repackaged by `prepare.sh`, and StikJIT |
 | `tools/phone` | Controls an iPhone over USB |
@@ -89,7 +90,9 @@ tools/phone do "open" "tap Settings" "until Running apps" "see"
 tools/phone do "scroll down 0.5" "still" "shot page.png"
 ```
 
-`see` and commands that take a text, such as `tap Settings`, read the screen with `tesseract` and its English data.
+`see` and commands that take a text, such as `tap Settings`, read the screen with `tesseract` and its English data. On the Home Screen they give every icon at its place, also those `tesseract` misses, from iOS's list of icons and their grid (measured on an iPhone 15 Pro Max, `elements.rs`). A tap on the name below an icon does not open the app.
+
+`where` and `tree` need no picture: they ask the service behind Xcode's Accessibility Inspector.
 
 `tools/phone serve` shows the screen live in a browser and takes touches, also on Windows: [device-protocol.md](device-protocol.md).
 
@@ -126,6 +129,28 @@ Signed in (Updater > **Automatic renewal**), XLauncher renews itself when its pr
 
 The password, the token and the anisette identity live in the Keychain (this device only). Apple keeps changing what it accepts from non-Apple clients, so the helper server, `X-MMe-Client-Info`, `User-Agent` and `Content-Type` can be changed under **Advanced** without a new build. `check/run.sh` tests the SRP math against a vector made separately in Python, and the request and answer handling; nothing on the PC talks to Apple.
 
+## iOS cards
+
+`Cards.swift` gives each open app its own XLauncher window, which iOS shows as a card. An iPhone app may not open a second window for itself: iOS takes that only from a trusted computer. So `xl_open_window` (`tools/control/src/ios.rs`) starts XLauncher through CoreDevice's app service, over the loopback VPN with the pairing file, like JIT. The cards do not use JIT itself.
+
+- `__ForceNewScene` opens a new window. `__TargetSceneSessionPersistentIdentifier` brings one to the front, but only a window that is connected in the running process.
+- **The window used last always wins.** A tap on XLauncher's icon and every link go there, and the app cannot tell an icon tap from a card tap. Checked on iOS 27.2: the scene update and its transition context are the same for both (`userLaunchEventTime` is that of the launch before), and `activationConditions` do not change which window the icon opens. So the way back is an edge swipe, **Show XLauncher** when holding the icon, or the **XLauncher** entry of the ready-made shortcuts as a Home Screen icon, which always opens XLauncher.
+- **An install makes iOS forget the ready-made shortcuts**, and their icons do nothing until XLauncher hands over its apps again. `Launcher.updateHomeIcons` does so at every start, also when an icon starts it in the background: the first tap after an install fails, the next one works.
+- **XLauncher's own window is the connected one without an app.** Do not remember it by its session ID: an app can take that window over later.
+- **After a cold start the first window always shows XLauncher**, unless a link or a new card started it (`Cards.appeared`). So a card tapped after iOS stopped XLauncher shows XLauncher too.
+- Swiping a card away calls `sceneDidDisconnect` at once, but the session stays in `openSessions`. `requestSceneSessionDestruction` did not remove old cards from the switcher.
+- iOS calls every card XLauncher. `UIScene.title` and `subtitle` do not show on an iPhone (27.2), and no icon per window was found. Only an app installed on its own has its own card name and icon.
+
+**Home Screen icons.** They are App Shortcuts: `HomeIcons` (`OpenAppIntent.swift`) lists every app under XLauncher in Shortcuts with its name and icon, and touching and holding one there offers **Add to Home Screen**. Settings only opens that page: no app can add an icon itself. With iOS cards the action runs in the background and brings up the app's own card. Otherwise it calls `continueInForeground` and opens the app inside XLauncher's one card. `alwaysConfirm: false` matters, or iOS asks on every tap. `Metadata.appintents` needs `supportedModes` 9 (background 1 + dynamic foreground 8), `ForegroundContinuable`, `autoShortcuts` and `autoShortcutProviderMangledName`. The Siri phrase files Xcode also makes are not needed for the icons. Do not go back to icons from a configuration profile (web clips): they open an empty web page first, which stays as a card, and iOS drops `TargetApplicationBundleIdentifier` from a profile that no company manages.
+
+## Mobile Data
+
+iOS's debug service refuses new connections from the loopback VPN while Mobile Data is on and Wi-Fi is not joined, so JIT and new cards fail there. Apps cannot switch Mobile Data. Since iOS 27 a notification can start a Shortcuts automation with nothing on the screen, so `JIT.swift` sends itself "Mobile Data off" and "Mobile Data on".
+
+- **Off:** wait until `NWPathMonitor` no longer reports cellular. Connecting as soon as `pdp_ip0` lost its address failed about half the time.
+- **On:** ask as soon as the debugger is attached (`attach_response` in its log). Waiting for it to finish takes much longer, because some apps never say that they have their JIT memory.
+- **Make sure:** an automation can miss a notification, and iOS can pause XLauncher first. So it asks again until Mobile Data is back, and two notifications scheduled beforehand turn it on after 20 and 45 seconds even when XLauncher is gone.
+
 ## Things that took a while to find out
 
 - **Linking.** Swift for Linux brings its own `ld64.lld`, which cannot link for iOS. Pass `-use-ld=lld` together with `-Xclang-linker --ld-path=` pointing at the one in xtool's SDK. Both are needed.
@@ -137,6 +162,7 @@ The password, the token and the anisette identity live in the Keychain (this dev
 - **NSBundle in the helper process.** iOS refuses to run code from XLauncher's folder there. LiveContainer works around it for what an app links or `dlopen`s, not for `NSBundle load`, so Unity games quit at once. `Guest/Bundles.m` fixes that.
 - **A helper process must call `exit`.** Returning from its entry point counts as a crash.
 - **Screenshots over USB.** iOS answers only one per connection.
+- **What is on the screen, without a picture.** `com.apple.accessibility.axAuditDaemon` answers `deviceFetchSpecialElement:` 0 with the first element on the screen, without moving the inspector's focus. The first 4 bytes of its value are the process ID, and on the Home Screen its identifier is the page's first icon. The same process ID, 8 zero bytes, a 1 and 7 zero bytes is the app itself. `_AXHierarchyElementsAttribute` gives the way down to an element and what is around it, so `tree` asks again at each end. No attribute we tried has a position, and `deviceFetchElementAtNormalizedDeviceCoordinate:` answers nothing.
 - **Touches over USB** work only while the PC also receives the screen's video stream. iOS often misses the first touch of a connection when it is quick, so `tools/control` first rests a finger in the bottom right corner. iOS ignores swipes from the left edge.
 - **Installs that hang at "Installing 100%".** iOS replaces an app only when none of its helper processes runs; otherwise the log says "plugins are busy" and it retries forever. An app playing music keeps its helper running. `renew.sh` first writes `Library/XLauncher/installing` into XLauncher's folder, which closes the apps (`InstallSignal.swift`, `Guest/Install.m`).
 - **JIT in the switcher.** A helper process cannot start another helper, so the app cannot call the debugger itself there. XLauncher does (`JIT.attach`) once it knows the app's pid, and the app waits at start while `Library/XLauncher-jit` was in its data folder (`Guest/JIT.m`).

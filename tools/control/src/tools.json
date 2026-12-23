@@ -20,6 +20,8 @@
     "volume-down",
     "open",
     "see",
+    "where",
+    "tree",
     "until",
     "still",
     "wait"
@@ -35,7 +37,7 @@
     },
     {
       "name": "act",
-      "description": "Runs commands on the iPhone in order, then shows the screen. The first one that fails stops the rest.\nPositions go from 0 0 (top left) to 1 1 (bottom right) of the screen held upright.\ntap X Y | tap TEXT (finds the text; \"tap Send #2\" for the second one) | double X Y | hold X Y [SECONDS] | hold TEXT\ndrag X Y X Y [SECONDS] | move X Y X Y (picks up first, like an icon) | scroll up|down|left|right [SCREENS] [X Y] | flick up|down|left|right [X Y] | pinch in|out [X Y]\ntype TEXT | paste TEXT (for accents and emoji) | key return|esc|cmd+a|... (tap the text field first)\nhome | switcher | back | notifications | controls | volume-up | volume-down | open BUNDLE_ID (such as com.apple.mobilesafari) | open (XLauncher)\nsee (every text on the screen with its position) | until TEXT (waits up to 15 seconds for it) | still [SECONDS] | wait SECONDS",
+      "description": "Runs commands on the iPhone in order, then shows the screen. The first one that fails stops the rest.\nPositions go from 0 0 (top left) to 1 1 (bottom right) of the screen held upright.\ntap X Y | tap TEXT (finds the text; \"tap Send #2\" for the second one) | double X Y | hold X Y [SECONDS] | hold TEXT\ndrag X Y X Y [SECONDS] | move X Y X Y (picks up first, like an icon) | scroll up|down|left|right [SCREENS] [X Y] | flick up|down|left|right [X Y] | pinch in|out [X Y]\ntype TEXT | paste TEXT (for accents and emoji) | key return|esc|cmd+a|... (tap the text field first)\nhome | switcher | back | notifications | controls | volume-up | volume-down | open BUNDLE_ID (such as com.apple.mobilesafari) | open (XLauncher)\nwhere (the app in front, or which Home Screen page shows; fast) | see (every text on the screen with its position) | tree (every label, button and state of the app in front, without positions, also what is scrolled away or covered) | until TEXT (waits up to 15 seconds for it) | still [SECONDS] | wait SECONDS",
       "inputSchema": {
         "type": "object",
         "required": [

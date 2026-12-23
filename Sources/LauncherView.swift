@@ -1,26 +1,21 @@
-import SafariServices
 import SwiftUI
 
 struct LauncherView: View {
-    @State private var launcher = Launcher()
+    @State private var launcher = Launcher.shared
     @AppStorage("reminders") private var reminders = false
     @AppStorage("theme") private var theme = ThemeColor.standard
     @AppStorage(Renewal.askedKey) private var askedRenewal = false
     @State private var signsIn = false
 
-    @Environment(\.scenePhase) private var phase
-    @Environment(AppDelegate.self) private var delegate
 
     var body: some View {
         dialogs
-            .overlay { if let busy = launcher.busy { BusyView(text: busy) } }
-            .onOpenURL { launcher.open($0) }
-            .onChange(of: delegate.tapped, initial: true) {
-                guard let url = delegate.tapped else { return }
-                delegate.tapped = nil
-                launcher.open(url)
+            .overlay {
+                if let app = launcher.openingFromIcon {
+                    AppIcon(app: app, size: 90).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black).ignoresSafeArea()
+                        .accessibilityLabel("Opening \(app.name)")
+                } else if let busy = launcher.busy { BusyView(text: busy) }
             }
-            .onChange(of: phase, initial: true) { if phase == .active { Task { await launcher.activate() } } }
             .task {
                 OpenAppsActivity.start()
                 // A renewal moves the expiry date, so move the reminders with it.
@@ -35,7 +30,7 @@ struct LauncherView: View {
     private var dialogs: some View {
         tabs
             .tint(theme.color)
-            .sheet(isPresented: $launcher.offerIcons, onDismiss: { launcher.iconsWait = false }) { HomeScreenView(launcher: launcher) }
+            .sheet(isPresented: $launcher.offerIcons) { HomeScreenView() }
             .sheet(isPresented: $launcher.importsCertificate) { CertificateView(launcher: launcher) }
             .sheet(isPresented: Bindable(Updater.shared).showsUpdate) { UpdateView() }
             .alert(launcher.message ?? "", isPresented: showsMessage) {}
@@ -47,7 +42,7 @@ struct LauncherView: View {
             .alert("Close your open apps?", isPresented: Binding(get: { launcher.closesOthers != nil }, set: { _ in }), presenting: launcher.closesOthers) { app in
                 Button("Open \(app.name)", role: .destructive) { launcher.open(app) }
                 Button("Cancel", role: .cancel) { launcher.closesOthers = nil }
-            } message: { _ in Text("Keep apps open is off in Settings, so apps open one at a time.") }
+            } message: { _ in Text("Open apps is set to One at a time in Settings.") }
             .alert("Renew automatically?", isPresented: asksRenewal) {
                 Button("Sign in") { askedRenewal = true; signsIn = true }
                 Button("Not now", role: .cancel) { askedRenewal = true }
@@ -95,12 +90,6 @@ private struct BusyView: View {
             .padding(40)
         }
     }
-}
-
-struct SafariView: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
 
 struct ActivityView: View {

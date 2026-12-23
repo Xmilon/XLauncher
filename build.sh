@@ -51,16 +51,18 @@ SDKROOT=$ios IPHONEOS_DEPLOYMENT_TARGET=26.0 CC_aarch64_apple_ios=$clang AR_aarc
 swift_ios -swift-version 5 -module-name XLControl -emit-library -Xlinker -install_name -Xlinker @rpath/XLControl.dylib \
     Control/XLControl.swift vendor/StikJIT/Sources/RemotePairingPortResolver.swift \
     -L tools/control/target/aarch64-apple-ios/release -lphone_control -framework Vision -framework CoreML -framework Security \
-    -Xlinker -exported_symbol -Xlinker _xl_serve -Xlinker -exported_symbol -Xlinker _xl_stop -Xlinker -exported_symbol -Xlinker _xl_install_profile \
-    -Xlinker -exported_symbol -Xlinker _xl_approve_profile \
+    -Xlinker -exported_symbol -Xlinker _xl_serve -Xlinker -exported_symbol -Xlinker _xl_stop -Xlinker -exported_symbol -Xlinker _xl_open_window \
     -Xlinker -dead_strip -o "$work/XLControl.dylib"
 swift_ios -swift-version 5 -module-name XLauncherWidget -application-extension -emit-executable \
     -Xlinker -e -Xlinker _NSExtensionMain -framework Security \
     Widget/{Widget,LiveActivity}.swift Sources/{WidgetData,WidgetChannel,ThemeColor,LiveActivityData}.swift "$work/Secret.swift" -o "$work/XLauncherWidget"
-# Widget/Metadata.appintents names the widget's intent types, so stop if one was renamed.
-symbols=$(/usr/lib/swift/usr/bin/llvm-nm "$work/XLauncherWidget")
-for type in $(grep -o '"mangledTypeName":"[^"]*"' Widget/Metadata.appintents/extract.actionsdata | cut -d'"' -f4); do
-    grep -q "\$s${type}Mn$" <<<"$symbols" || { echo "Widget/Metadata.appintents: no type $type in Widget.swift" >&2; exit 1; }
+# Metadata.appintents names the intent types, so stop if one was renamed.
+for pair in Widget:XLauncherWidget Sources:XLauncherUI; do
+    metadata=${pair%:*}/Metadata.appintents
+    symbols=$(/usr/lib/swift/usr/bin/llvm-nm "$work/${pair#*:}")
+    for type in $(grep -oE '"(mangledTypeName|autoShortcutProviderMangledName)":"[^"]*"' "$metadata/extract.actionsdata" | cut -d'"' -f4); do
+        grep -q "\$s${type}Mn$" <<<"$symbols" || { echo "$metadata: no type $type in the code" >&2; exit 1; }
+    done
 done
 
 unzip -q vendor/LiveContainer.ipa -d "$work/ipa"
@@ -73,13 +75,14 @@ mv "$frameworks/TweakLoader.dylib" "$frameworks/LCTweakLoader.dylib"
 mv "$work"/{TweakLoader,XLGuest,XLDebugger,XLControl}.dylib "$frameworks/"
 mv "$work/XLauncherWidget" "$app/PlugIns/XLauncherWidget.appex/"
 cp -r Widget/Info.plist Widget/Metadata.appintents "$app/PlugIns/XLauncherWidget.appex/" # Metadata.appintents: what Xcode would make from the intents in Widget.swift
+cp -r Sources/Metadata.appintents "$app/"
 cp icon.png LICENSE vendor/StikJIT/Scripts/universal.js "$app/"
 if $test_apps; then
     mkdir "$app/TestApps"
     for project in Apps/*/; do (cd "$project" && xtool dev build --ipa >&2) && cp "$project"xtool/*.ipa "$app/TestApps/"; done
 fi
 python3 -I - "$app" "$id" <<'E'
-import plistlib, sys
+import glob, plistlib, sys
 app, bundle_id = sys.argv[1:]
 def edit(path, change, source=None):
     with open(source or path, 'rb') as f: info = plistlib.load(f)
@@ -87,14 +90,17 @@ def edit(path, change, source=None):
     with open(path, 'wb') as f: plistlib.dump(info, f)
 def main(info):
     for key in ('CFBundleIconName', 'CFBundleIcons', 'CFBundleIcons~ipad'): info.pop(key, None)
-    info.update(CFBundleIdentifier=bundle_id, CFBundleDisplayName='XLauncher', CFBundleIconFile='icon', MinimumOSVersion='26.0',
+    info.update(CFBundleIdentifier=bundle_id, CFBundleDisplayName='XLauncher', CFBundleName='XLauncher', CFBundleIconFile='icon', MinimumOSVersion='26.0',
                 NSSupportsLiveActivities=True, BGTaskSchedulerPermittedIdentifiers=['xlauncher.update-check']) # Sources/Updater.swift
+    info.setdefault('UIApplicationSceneManifest', {})['UIApplicationSupportsMultipleScenes'] = True # Sources/Cards.swift
+    info['UIApplicationShortcutItems'] = [{'UIApplicationShortcutItemType': 'launcher', 'UIApplicationShortcutItemTitle': 'Show XLauncher', 'UIApplicationShortcutItemIconSymbolName': 'square.grid.2x2'}]
     info['LSApplicationQueriesSchemes'].append('clashmi')
     info['CFBundleDocumentTypes'] = [{'CFBundleTypeName': 'iOS app', 'LSHandlerRank': 'Alternate', 'LSItemContentTypes': ['com.apple.itunes.ipa']}]
     for key in info:
         if key.endswith('UsageDescription') and info[key] == 'The guest app is requesting for this permission.':
             info[key] = 'An app you installed in XLauncher asks for this. XLauncher also asks you for each app.'
 edit(app + '/Info.plist', main)
+for names in glob.glob(app + '/*.lproj/InfoPlist.strings'): edit(names, lambda i: i.update(CFBundleName='XLauncher')) # shown in Settings > Home Screen icons
 edit(app + '/PlugIns/LiveProcess.appex/Info.plist', lambda i: i.update(CFBundleIdentifier=bundle_id + '.LiveProcess'))
 edit(app + '/PlugIns/XLauncherWidget.appex/Info.plist', lambda i: i.update(CFBundleIdentifier=bundle_id + '.Widget'))
 frameworks = app + '/Frameworks/'

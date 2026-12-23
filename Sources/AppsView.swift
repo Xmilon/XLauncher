@@ -8,12 +8,15 @@ struct AppsView: View {
     @State private var importing = false
     @State private var showsUpdater = false
     @AppStorage("keepAppsOpen") private var keepAppsOpen = true
+    @AppStorage(Cards.key) private var iosCards = false // iOS's own app switcher shows them then
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    if let release = Updater.shared.available { UpdateCard(release: release) } else { RenewalCard(signing: launcher.signing) }
+                    if let release = Updater.shared.available { UpdateCard(release: release) } else {
+                        Button { showsUpdater = true } label: { RenewalCard(signing: launcher.signing, compact: true) }.buttonStyle(.plain)
+                    }
                     if !launcher.hasCertificate { setup }
                     apps
                     if launcher.developer { developerApps }
@@ -23,7 +26,7 @@ struct AppsView: View {
             .background(Backdrop())
             .navigationTitle("XLauncher")
             .toolbar {
-                if keepAppsOpen { ToolbarItem(placement: .primaryAction) { Button("Open apps", systemImage: "square.grid.2x2") { Switcher.shared.showOverview() } } }
+                if keepAppsOpen, !iosCards { ToolbarItem(placement: .primaryAction) { Button("Open apps", systemImage: "square.grid.2x2") { Switcher.shared.showOverview() } } }
                 ToolbarItem(placement: .primaryAction) { Button("Install an app", systemImage: "plus") { importing = true } }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { result in
@@ -109,12 +112,16 @@ struct AppsView: View {
                         }
                     }
                     .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-                Text(app.name).font(.caption.weight(.medium)).lineLimit(1)
+                HStack(spacing: 4) {
+                    if launcher.openIDs.contains(app.id) { Circle().fill(.green).frame(width: 6, height: 6).accessibilityLabel("Open") }
+                    Text(app.name).font(.caption.weight(.medium)).lineLimit(1)
+                }
             }
         }
         .buttonStyle(.plain)
         .contextMenu {
             Button("Open", systemImage: "arrow.up.forward.app") { launcher.open(app) }
+            if launcher.openIDs.contains(app.id) { Button("Close", systemImage: "xmark") { Switcher.close(app.id) } }
             Toggle(isOn: Binding(get: { app.needsJIT }, set: { launcher.setJIT($0, for: app) })) {
                 Label("Use JIT", systemImage: "bolt.fill")
                 Text(app.suggestsJIT ? "Suggested for this app" : "For emulators and games that need it")
@@ -130,8 +137,26 @@ struct AppsView: View {
 
 struct RenewalCard: View {
     let signing: SigningInfo?
+    /// One line, while there is nothing to do.
+    var compact = false
 
     var body: some View {
+        if compact, let signing, signing.expires.timeIntervalSinceNow > 3 * 86400 {
+            HStack(spacing: 12) {
+                ring(signing, size: 26, line: 4)
+                Text("\(Int(signing.expires.timeIntervalSinceNow / 86400)) days left").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Text(Renewal.shared.appleID == nil ? "Renew by \(signing.expires.formatted(.dateTime.day().month()))" : "Renews itself").font(.footnote).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+            .glassEffect(.regular, in: .capsule)
+        } else { full }
+    }
+
+    private var full: some View {
         HStack(spacing: 18) {
             if let signing {
                 ring(signing)
@@ -148,21 +173,21 @@ struct RenewalCard: View {
         .card()
     }
 
-    private func ring(_ signing: SigningInfo) -> some View {
+    private func ring(_ signing: SigningInfo, size: CGFloat = 84, line: CGFloat = 9) -> some View {
         let left = max(0, signing.expires.timeIntervalSinceNow)
         let total = max(1, signing.expires.timeIntervalSince(signing.signed))
         let color: Color = left < 86400 ? .red : left < 3 * 86400 ? .orange : .green
         return ZStack {
-            Circle().stroke(color.opacity(0.2), lineWidth: 9)
+            Circle().stroke(color.opacity(0.2), lineWidth: line)
             Circle().trim(from: 0, to: min(1, left / total))
-                .stroke(color.gradient, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .stroke(color.gradient, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
+            if size > 50 { VStack(spacing: 0) {
                 Text(String(Int(left / 86400))).font(.system(.title, design: .rounded).bold())
                 Text("days").font(.caption2).foregroundStyle(.secondary)
-            }
+            } }
         }
-        .frame(width: 84, height: 84)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }

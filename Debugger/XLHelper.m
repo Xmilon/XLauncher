@@ -21,15 +21,19 @@ BOOL XLIsDebugged(void) {
     return csops(getpid(), 0, &flags, sizeof flags) == 0 && (flags & 0x10000000); // CS_DEBUGGED
 }
 
-BOOL XLIsOnWiFi(void) {
+static BOOL hasAddress(const char *interface, BOOL countsIPv6) {
     struct ifaddrs *first;
     if (getifaddrs(&first) != 0) return YES;
     BOOL found = NO;
     for (struct ifaddrs *entry = first; entry && !found; entry = entry->ifa_next)
-        found = !strcmp(entry->ifa_name, "en0") && entry->ifa_addr && entry->ifa_addr->sa_family == AF_INET && (entry->ifa_flags & IFF_RUNNING);
+        found = !strcmp(entry->ifa_name, interface) && entry->ifa_addr && (entry->ifa_flags & IFF_RUNNING)
+            && (entry->ifa_addr->sa_family == AF_INET || (countsIPv6 && entry->ifa_addr->sa_family == AF_INET6));
     freeifaddrs(first);
     return found;
 }
+
+BOOL XLIsOnWiFi(void) { return hasAddress("en0", NO); }
+BOOL XLHasMobileData(void) { return hasAddress("pdp_ip0", YES); } // many carriers give only IPv6
 
 @interface XLHelperSession : NSObject <NSXPCListenerDelegate, XLHelperHost>
 @property(nonatomic) NSXPCListener *listener;

@@ -13,7 +13,7 @@ struct SettingsView: View {
     @Binding var reminders: Bool
     @Binding var theme: ThemeColor
     @AppStorage("keepAppsOpen") private var keepAppsOpen = true
-    @AppStorage("swipeForApps") private var swipeForApps = false
+    @AppStorage(Cards.key) private var iosCards = false
     @AppStorage(AppUpdates.folderKey) private var updateFolder: Data?
     @State private var picksFolder = false
     @State private var showsUpdater = false
@@ -22,11 +22,11 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Group {
-                    appearance
+                    running
                     homeScreen
+                    appearance
                     reminderSection
                     appUpdates
-                    running
                     developerSection
                     phone
                     credits
@@ -61,7 +61,7 @@ struct SettingsView: View {
         Section {
             Button("Home Screen icons", systemImage: "apps.iphone") { launcher.offerIcons = true }
         } footer: {
-            Text("Adds icons for all your apps at once. Doing it again replaces the old set.")
+            Text("Icons that open your apps directly.")
         }
     }
 
@@ -101,21 +101,15 @@ struct SettingsView: View {
 
     private var running: some View {
         Section {
-            Toggle(isOn: $keepAppsOpen) { Label("Keep apps open", systemImage: "square.grid.2x2") }
-            // Also for apps that run alone, so it is there with Keep apps open off too.
-            Picker(selection: $swipeForApps) {
-                Text("Icon").tag(false)
-                Text("Side swipe").tag(true)
-            } label: { Label("Show open apps", systemImage: "hand.draw") }
-                .onChange(of: swipeForApps) { Switcher.shareSwipeChoice() }
+            NavigationLink { OpenAppsView() } label: {
+                LabeledContent { Text(OpenApps(keepsOpen: keepAppsOpen, iosCards: iosCards).name) } label: { Label("Open apps", systemImage: "square.on.square") }
+            }
             Button { launcher.importsCertificate = true } label: {
                 LabeledContent { Text(launcher.hasCertificate ? "Imported" : "Missing") } label: { Label("Certificate", systemImage: "signature") }
             }
             NavigationLink { JITView() } label: { Label("JIT", systemImage: "bolt.fill") }
             NavigationLink { PhoneControlView() } label: { Label("Phone control", systemImage: "hand.tap.fill") }
-        } header: { Text("Running apps") } footer: {
-            Text("Keep apps open lets you switch between apps without closing them. To see them, tap the icon at the top of an app, or choose Side swipe: from the right edge, or from the USB port's end when the iPhone lies sideways. With Keep apps open off, the swipe or button returns to XLauncher.")
-        }
+        } header: { Text("Running apps") }
     }
 
     private var developerSection: some View {

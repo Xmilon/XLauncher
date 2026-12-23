@@ -1,7 +1,9 @@
 #!/bin/bash
 # Controls an iPhone over USB, or over Wi-Fi when it is not plugged in (after "pair"). Positions go from 0 0 (top left) to 1 1 (bottom right).
 #
+#   where                the app in front, also inside XLauncher, or the Home Screen page that shows
 #   see                  every text on the screen with its position, to read instead of a picture
+#   tree                 every label, button and state of the app in front, from iOS itself: no positions, and also what is scrolled away
 #   tap TEXT             hold TEXT             (finds it, waits up to 4 seconds for it; "tap Apps #2" for the second one)
 #   until TEXT           waits up to 15 seconds for it. If a text is missing, the rest of the run does not happen.
 #

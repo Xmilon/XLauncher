@@ -27,6 +27,8 @@ pub enum Command {
     Double(Point),
     Hold(Target, f64),
     See,
+    Where,
+    Tree,
     Until(String),
     /// With `grab`, presses that long first, to pick something up.
     Drag { from: Point, to: Point, seconds: f64, grab: f64 },
@@ -79,6 +81,8 @@ impl Command {
             }
             "until" if !rest.trim().is_empty() => return Ok(Self::Until(rest.trim().into())),
             "see" => Self::See,
+            "where" => Self::Where,
+            "tree" => Self::Tree,
             "tap" => Self::Tap(Target::At(point(&mut words)?)),
             "double" => Self::Double(point(&mut words)?),
             "hold" => Self::Hold(Target::At(point(&mut words)?), amount(&mut words, 0.8)?),
@@ -208,6 +212,7 @@ mod tests {
         assert_eq!(Command::parse("tap 0.5 .25"), Ok(Command::Tap(Target::At(Point { x: 0.5, y: 0.25 }))));
         assert_eq!(Command::parse("tap Time left"), Ok(Command::Tap(Target::Text("Time left".into(), None))));
         assert_eq!(Command::parse("hold Apps #2"), Ok(Command::Hold(Target::Text("Apps".into(), Some(2)), 0.8)));
+        assert_eq!((Command::parse("where"), Command::parse("tree")), (Ok(Command::Where), Ok(Command::Tree)));
         assert_eq!(Command::parse("until Open apps"), Ok(Command::Until("Open apps".into())));
         assert_eq!(Command::parse(" scroll down "), Ok(Command::Scroll { at: Point::new(0.5, 0.5), direction: Direction::Down, amount: 0.5 }));
         assert_eq!(Command::parse("type Hi!"), Ok(Command::Keys(vec![vec![SHIFT, 0x0B], vec![0x0C], vec![SHIFT, 0x1E]])));

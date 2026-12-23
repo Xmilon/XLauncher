@@ -1,8 +1,10 @@
 //! The same control on the iPhone itself: XLauncher reaches iOS's developer services through the loopback VPN, as for JIT,
 //! so iOS sees a computer with a paired cable. Built as a static library into XLControl.dylib (Control/XLControl.swift).
 
-use crate::{Any, Phone, mcp, profile, screen::{Line, Word}};
-use std::{ffi::{CStr, CString, c_char}, ptr::null_mut, slice, str::FromStr};
+use crate::{Any, Phone, mcp, screen::{Line, Word}};
+use idevice::{RsdService, core_device::AppServiceClient};
+use plist::{Dictionary, Value};
+use std::{ffi::{CStr, CString, c_char}, ptr::null_mut, str::FromStr};
 use tokio::sync::Notify;
 
 // From Control/XLControl.swift. The texts are ours to free.
@@ -84,21 +86,16 @@ pub unsafe extern "C" fn xl_serve(port: u16, token: *const c_char, pairing: *con
 #[unsafe(no_mangle)]
 pub extern "C" fn xl_stop() { STOP.notify_waiters() }
 
-/// Hands iOS a configuration profile, which then waits in Settings for the owner's approval.
+/// Opens a window of XLauncher as its own card in the app switcher: the one with this session ID, or a new one if it is empty.
+/// iOS takes these options only from a trusted caller such as this one, not from an app.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn xl_install_profile(pairing: *const c_char, data: *const u8, length: usize) -> *mut c_char {
-    let (pairing, data) = unsafe { (given(pairing), slice::from_raw_parts(data, length).to_vec()) };
-    finish(async move || profile::install(&mut connect(&pairing, "").await?, data).await)
-}
-
-/// Taps through Settings to install the profile that waits there, up to the passcode and on after it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn xl_approve_profile(pairing: *const c_char, name: *const c_char) -> *mut c_char {
-    let (pairing, name) = unsafe { (given(pairing), given(name)) };
+pub unsafe extern "C" fn xl_open_window(pairing: *const c_char, app: *const c_char, session: *const c_char) -> *mut c_char {
+    let (pairing, app, session) = unsafe { (given(pairing), given(app), given(session)) };
     finish(async move || {
         let mut phone = connect(&pairing, "").await?;
-        let result = profile::approve(&mut phone, &name).await;
-        phone.finish().await;
-        result
+        let option = if session.is_empty() { ("__ForceNewScene", Value::Boolean(true)) } else { ("__TargetSceneSessionPersistentIdentifier", Value::String(session)) };
+        AppServiceClient::connect_rsd(&mut phone.adapter, &mut phone.services).await?
+            .launch_application(app, &[], false, false, None, Some(Dictionary::from_iter([option])), None).await?;
+        Ok(())
     })
 }

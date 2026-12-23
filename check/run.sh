@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Zipping a folder through NSFileCoordinator exists only on Apple systems.
 sed '/static func zip/,/^    }$/d' Sources/AppBackup.swift > "$work/AppBackup.swift"
-swiftc -g Sources/{Storage,LauncherState,HomeScreenProfile,SigningInfo,ThemeColor,AppLink,IPAApp,IPAInstaller,AppUpdates,PairingFile,WidgetData,Usage,Version,SRP,GrandSlam,DeveloperServices}.swift \
+swiftc -g Sources/{Storage,LauncherState,SigningInfo,ThemeColor,AppLink,IPAApp,IPAInstaller,AppUpdates,PairingFile,WidgetData,Usage,Version,SRP,GrandSlam,DeveloperServices}.swift \
     vendor/BigUInt.swift "$work/AppBackup.swift" check/main.swift -o "$work/check"
 "$work/check"
 bash check/renew.sh

@@ -65,23 +65,17 @@ import UIKit
         turnOff()
     }
 
-    /// Gives iOS a configuration profile without a web page. It then waits in the Settings app.
-    static func install(profile: Data) async throws {
-        try await JIT.prepare { _ in }
-        typealias Install = @Sendable @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>, Int) -> UnsafeMutablePointer<CChar>?
-        let install = try function("xl_install_profile", as: Install.self)
-        let path = JIT.pairingFile.path
-        try await finish { profile.withUnsafeBytes { install(path, $0.bindMemory(to: UInt8.self).baseAddress!, profile.count) } }
-    }
-
-    /// Taps through Settings to install that profile. Only the passcode is left to the owner. Throws when it got stuck on the way.
-    func approve(profile name: String) async throws {
-        typealias Approve = @Sendable @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-        let approve = try Self.function("xl_approve_profile", as: Approve.self)
-        let path = JIT.pairingFile.path
-        try stayAwake()
-        defer { mayRest() }
-        try await Self.finish { approve(path, name) }
+    /// Brings an XLauncher window to the front, or opens a new one without a session.
+    static func openWindow(_ session: String?) async throws {
+        typealias Open = @Sendable @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+        let open = try function("xl_open_window", as: Open.self)
+        let path = JIT.pairingFile.path, app = Bundle.main.bundleIdentifier ?? ""
+        let isOff = await JIT.turnOffMobileDataQuietly()
+        defer { if isOff { JIT.turnOnMobileData() } }
+        do { try await finish { open(path, app, session ?? "") } } catch {
+            try await JIT.prepare { _ in } // loads Apple's developer image after an iPhone restart, or says what is missing
+            try await finish { open(path, app, session ?? "") }
+        }
     }
 
     private static func finish(_ work: @escaping @Sendable () -> UnsafeMutablePointer<CChar>?) async throws {

@@ -3,6 +3,7 @@
 
 mod command;
 mod device;
+mod elements;
 mod h264;
 #[cfg(target_os = "ios")]
 mod ios;
@@ -208,14 +209,28 @@ impl Phone {
         let start = Instant::now();
         loop {
             let picture = self.screenshot().await?;
-            let lines = screen::read(&picture).await?;
+            let lines = self.read(&picture).await?;
             let found = screen::find(&lines, text, whole_only);
             if !found.is_empty() {
                 let (width, height) = image::ImageReader::new(std::io::Cursor::new(&picture)).with_guessed_format()?.into_dimensions()?;
                 return Ok(found.into_iter().map(|at| upright(at, width > height)).collect());
             }
-            if start.elapsed().as_secs_f64() > seconds { return Err(format!("\"{text}\" is not on the screen").into()); }
+            if start.elapsed().as_secs_f64() > seconds { return Err(format!("\"{text}\" is not on the screen: {}", self.place().await.unwrap_or_default()).into()); }
         }
+    }
+
+    /// The text on a picture, and on the Home Screen every icon at its place, also those whose name is hard to read.
+    async fn read(&mut self, picture: &[u8]) -> Result<Vec<screen::Line>, Any> {
+        let (lines, page) = tokio::join!(screen::read(picture), elements::here(self));
+        let mut lines = lines?;
+        // Without the accessibility service the picture alone has to do.
+        if let Ok((_, Some(page))) = page { elements::add_icons(&page, &mut lines); }
+        Ok(lines)
+    }
+
+    async fn place(&mut self) -> Result<String, Any> {
+        let (front, page) = elements::here(self).await?;
+        Ok(elements::place(&front, page.as_ref()))
     }
 
     async fn locate(&mut self, target: Target) -> Result<Point, Any> {
@@ -258,10 +273,15 @@ impl Phone {
                 let at = self.locate(target).await?;
                 self.stroke(&[(at, at)], 0.0, 0.0, 0.07, steady).await?
             }
-            Command::See => for line in screen::read(&self.screenshot().await?).await? {
-                let at = screen::center(&line);
-                self.said += &format!("{:.2} {:.2}  {}\n", at.x, at.y, screen::text(&line));
-            },
+            Command::See => {
+                let picture = self.screenshot().await?;
+                for line in self.read(&picture).await? {
+                    let at = screen::center(&line);
+                    self.said += &format!("{:.2} {:.2}  {}\n", at.x, at.y, screen::text(&line));
+                }
+            }
+            Command::Where => { let place = self.place().await?; self.said += &(place + "\n"); }
+            Command::Tree => { let tree = elements::tree(self).await?; self.said += &tree; }
             Command::Until(text) => { self.find(&text, false, 15.0).await?; }
             Command::Double(at) => for _ in 0..2 {
                 self.stroke(&[(at, at)], 0.0, 0.0, 0.05, steady).await?;

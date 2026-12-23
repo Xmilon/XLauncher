@@ -16,6 +16,8 @@ void XLRunHelper(NSDictionary<NSString *, id> *request, void (^progress)(NSStrin
 BOOL XLIsDebugged(void);
 /// Whether this iPhone is on Wi-Fi.
 BOOL XLIsOnWiFi(void);
+/// Whether Mobile Data is on and has a connection.
+BOOL XLHasMobileData(void);
 /// Memory this process uses, in MB (Guest/Memory.m).
 unsigned long long XLMemoryUse(void);
 /// Percent of one core this process uses now.
