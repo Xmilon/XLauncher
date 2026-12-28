@@ -39,6 +39,7 @@ struct OpenAppsView: View {
     @State private var isPaired = JIT.isPaired
     @State private var checking: String?
     @State private var isReady = false
+    @State private var vpnIsOff = false
 
     private var chosen: OpenApps { OpenApps(keepsOpen: keepAppsOpen, iosCards: iosCards) }
 
@@ -73,6 +74,9 @@ struct OpenAppsView: View {
         .onBackdrop()
         .navigationTitle("Open apps")
         .onAppear { isPaired = JIT.isPaired }
+        .task { await checkVPN() }
+        // On the way back from Clash Mi. scenePhase does not change in a window made with UIKit.
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in Task { await checkVPN() } }
     }
 
     private func row(_ choice: OpenApps) -> some View {
@@ -98,6 +102,11 @@ struct OpenAppsView: View {
             } else {
                 if let checking {
                     HStack(spacing: 12) { ProgressView(); Text(checking) }
+                } else if vpnIsOff {
+                    Label(JIT.vpnIsOff, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    if UIApplication.shared.canOpenURL(JIT.clashMiConnect) {
+                        Button("Open Clash Mi", systemImage: "arrow.up.forward.app") { UIApplication.shared.open(JIT.clashMiConnect) }
+                    } else { NavigationLink("Set up") { JITView() } }
                 } else if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 } else if isReady {
@@ -106,8 +115,14 @@ struct OpenAppsView: View {
                 Button("Check now", systemImage: "arrow.clockwise") { check() }.disabled(checking != nil)
             }
         } header: { Text("iOS cards") } footer: {
-            Text("Opening an app needs the loopback VPN on, and Wi-Fi or Mobile Data off. Switching between open cards needs neither. If iOS can't be reached, the app opens inside XLauncher instead.\n\nTo get back here from an app, swipe in from the left or right edge, or hold XLauncher's icon and tap Show XLauncher. Swipe a card away to close its app. iOS calls every card XLauncher, so each shows its app's own name and icon too.")
+            Text("Opening an app needs the loopback VPN on, and Wi-Fi or Mobile Data off. Switching between open cards needs neither. If the VPN is off, XLauncher asks what to do. If iOS can't be reached for another reason, the app opens inside XLauncher.\n\nTo get back here from an app, swipe in from the left or right edge, or hold XLauncher's icon and tap Show XLauncher. Swipe a card away to close its app. iOS calls every card XLauncher, so each shows its app's own name and icon too.")
         }
+    }
+
+    private func checkVPN() async {
+        let wasOff = vpnIsOff
+        vpnIsOff = await !JIT.hasVPN()
+        if wasOff, !vpnIsOff { problem = nil }
     }
 
     private func check() {
@@ -119,6 +134,7 @@ struct OpenAppsView: View {
             do {
                 try await JIT.prepare { text in Task { @MainActor in if checking != nil { checking = text } } }
                 isReady = true
+                vpnIsOff = false
             } catch { problem = error.localizedDescription }
         }
     }

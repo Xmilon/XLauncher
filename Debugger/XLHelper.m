@@ -1,6 +1,9 @@
 #import "XLHelper.h"
+#import <arpa/inet.h>
+#import <fcntl.h>
 #import <ifaddrs.h>
 #import <net/if.h>
+#import <poll.h>
 #import <unistd.h>
 
 extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
@@ -34,6 +37,24 @@ static BOOL hasAddress(const char *interface, BOOL countsIPv6) {
 
 BOOL XLIsOnWiFi(void) { return hasAddress("en0", NO); }
 BOOL XLHasMobileData(void) { return hasAddress("pdp_ip0", YES); } // many carriers give only IPv6
+
+// The interfaces show that a VPN is on, not that it loops back. So call ourselves through it.
+BOOL XLHasLoopbackVPN(void) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0), caller = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET};
+    socklen_t length = sizeof address;
+    BOOL arrived = NO;
+    if (listener >= 0 && caller >= 0 && !bind(listener, (struct sockaddr *)&address, length) && !listen(listener, 1)
+        && !getsockname(listener, (struct sockaddr *)&address, &length)) {
+        address.sin_addr.s_addr = inet_addr("10.7.0.1");
+        fcntl(caller, F_SETFL, O_NONBLOCK);
+        struct pollfd incoming = {.fd = listener, .events = POLLIN};
+        arrived = (!connect(caller, (struct sockaddr *)&address, length) || errno == EINPROGRESS) && poll(&incoming, 1, 500) > 0;
+    }
+    if (listener >= 0) close(listener);
+    if (caller >= 0) close(caller);
+    return arrived;
+}
 
 @interface XLHelperSession : NSObject <NSXPCListenerDelegate, XLHelperHost>
 @property(nonatomic) NSXPCListener *listener;

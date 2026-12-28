@@ -76,6 +76,7 @@ struct AppsView: View {
             Label("Developer", systemImage: "hammer.fill").font(.title3.bold())
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))], spacing: 20) {
                 updaterTile
+                agentTile
                 ForEach(launcher.apps.filter(\.isDeveloper)) { tile($0) }
             }
             Text("Only shown while Developer is on in Settings.").font(.footnote).foregroundStyle(.secondary)
@@ -90,6 +91,16 @@ struct AppsView: View {
                     .frame(width: 68, height: 68).background(.tint, in: .rect(cornerRadius: 17))
                     .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
                 Text("Updater").font(.caption.weight(.medium)).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var agentTile: some View {
+        Button { Agent.shared.show() } label: {
+            VStack(spacing: 8) {
+                AgentIcon(size: 68).shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                Text("Agent").font(.caption.weight(.medium)).lineLimit(1)
             }
         }
         .buttonStyle(.plain)

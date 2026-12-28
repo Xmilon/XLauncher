@@ -7,6 +7,7 @@ import UserNotifications
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         InstallSignal.start()
         Launcher.updateHomeIcons()
+        Agent.shared.start()
         OpenAppsActivity.start() // not in LauncherView: an icon can open an app's card without ever showing that
         UNUserNotificationCenter.current().delegate = self
         Updater.registerBackgroundCheck()
@@ -54,12 +55,17 @@ import UserNotifications
         notification.request.content.userInfo[JIT.notificationKey] != nil ? [] : [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.content.userInfo["XLauncherUpdate"] != nil {
-            await MainActor.run { Updater.shared.showsUpdate = true }
-            return
+    /// Not the async version: that one finishes off the main thread, and UIKit stops the app for it ("Call must be made on main thread").
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let isUpdate = info["XLauncherUpdate"] != nil, request = info[Agent.notificationKey] as? String, app = info["XLauncherApp"] as? String
+        nonisolated(unsafe) let done = done
+        DispatchQueue.main.async {
+            if isUpdate { Updater.shared.showsUpdate = true } else if let request {
+                // At a start the window first gets XLauncher or its app (Cards.appeared), which would remove this one.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Agent.shared.show(request) }
+            } else if let app { Launcher.shared.open(AppLink.url(opening: app)) }
+            done()
         }
-        guard let app = response.notification.request.content.userInfo["XLauncherApp"] as? String else { return }
-        await MainActor.run { Launcher.shared.open(AppLink.url(opening: app)) }
     }
 }

@@ -44,6 +44,8 @@ pub enum Command {
     Shot(String),
     Still(f64),
     Wait(f64),
+    /// Limits the commands after it to some apps (guard.rs): true for the whole phone except private apps that are not named.
+    Guard(bool, Vec<String>),
 }
 
 /// Longer ones are split: a finger only has so much screen.
@@ -80,6 +82,7 @@ impl Command {
                 return Ok(if name == "tap" { Self::Tap(target) } else { Self::Hold(target, 0.8) });
             }
             "until" if !rest.trim().is_empty() => return Ok(Self::Until(rest.trim().into())),
+            "only" | "careful" if name == "careful" || !words.is_empty() => Self::Guard(name == "careful", std::mem::take(&mut words).into_iter().map(String::from).collect()),
             "see" => Self::See,
             "where" => Self::Where,
             "tree" => Self::Tree,
@@ -213,6 +216,9 @@ mod tests {
         assert_eq!(Command::parse("tap Time left"), Ok(Command::Tap(Target::Text("Time left".into(), None))));
         assert_eq!(Command::parse("hold Apps #2"), Ok(Command::Hold(Target::Text("Apps".into(), Some(2)), 0.8)));
         assert_eq!((Command::parse("where"), Command::parse("tree")), (Ok(Command::Where), Ok(Command::Tree)));
+        assert_eq!(Command::parse("only a.b c.d"), Ok(Command::Guard(false, vec!["a.b".into(), "c.d".into()])));
+        assert_eq!(Command::parse("careful"), Ok(Command::Guard(true, vec![])));
+        assert!(Command::parse("only").is_err());
         assert_eq!(Command::parse("until Open apps"), Ok(Command::Until("Open apps".into())));
         assert_eq!(Command::parse(" scroll down "), Ok(Command::Scroll { at: Point::new(0.5, 0.5), direction: Direction::Down, amount: 0.5 }));
         assert_eq!(Command::parse("type Hi!"), Ok(Command::Keys(vec![vec![SHIFT, 0x0B], vec![0x0C], vec![SHIFT, 0x1E]])));

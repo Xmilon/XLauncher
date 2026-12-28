@@ -30,7 +30,7 @@ final class LauncherScene: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { contexts.forEach { Launcher.shared.open($0.url) } }
     func sceneWillEnterForeground(_ scene: UIScene) {
-        if let scene = scene as? UIWindowScene, Cards.isCard(scene.session) { Cards.appeared(scene) } else { Cards.launcherAppeared() }
+        if let scene = scene as? UIWindowScene, Cards.isCard(scene.session) { Cards.appeared(scene) } else { Cards.launcherAppeared(in: scene) }
     }
     func sceneDidBecomeActive(_ scene: UIScene) { Task { await Launcher.shared.activate() } }
 }

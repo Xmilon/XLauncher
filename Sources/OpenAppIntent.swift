@@ -24,6 +24,11 @@ struct OpenApp: AppIntent {
             Launcher.shared.open(app)
             // iOS may pause XLauncher once this returns.
             await notBusy()
+            // In the background no question can show, so Shortcuts says it.
+            if Launcher.shared.needsVPN != nil, !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
+                Launcher.shared.needsVPN = nil
+                throw InstallError(JIT.vpnIsOff + " Turn it on, then try again.")
+            }
         }
         return .result()
     }

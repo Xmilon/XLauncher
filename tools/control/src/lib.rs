@@ -4,6 +4,7 @@
 mod command;
 mod device;
 mod elements;
+mod guard;
 mod h264;
 #[cfg(target_os = "ios")]
 mod ios;
@@ -55,6 +56,8 @@ struct Phone {
     watching: bool,
     /// What the commands found out, for whoever asked.
     said: String,
+    /// Only for the commands of one run.
+    guard: Option<guard::Guard>,
 }
 
 // How far a finger has gone after a share of the time.
@@ -68,7 +71,7 @@ impl Phone {
         let port = proxy.tunnel_info().server_rsd_port;
         let mut adapter = proxy.create_software_tunnel()?.to_async_handle();
         let services = RsdHandshake::new(adapter.connect(port).await?).await?;
-        Ok(Self { adapter, services, input: None, app, watching: false, said: String::new() })
+        Ok(Self { adapter, services, input: None, app, watching: false, said: String::new(), guard: None })
     }
 
     /// Without the cable, on the same Wi-Fi, with the file that `pair` made. Only checks that pairing and never makes a new one,
@@ -87,7 +90,7 @@ impl Phone {
         adapter.set_mss(mtu.min(8192) - 60);
         let mut adapter = adapter.to_async_handle();
         let services = RsdHandshake::new(adapter.connect(port).await?).await?;
-        Ok(Self { adapter, services, input: None, app, watching: false, said: String::new() })
+        Ok(Self { adapter, services, input: None, app, watching: false, said: String::new(), guard: None })
     }
 
     async fn input(&mut self) -> Result<&mut Input, Any> {
@@ -268,7 +271,17 @@ impl Phone {
     }
 
     async fn run(&mut self, command: Command) -> Result<(), Any> {
+        let Some(mut guard) = self.guard.take() else { return self.perform(command).await };
+        let checked = guard::check(&mut guard, self, &command).await;
+        let result = match &checked { Ok(_) => self.perform(command).await, Err(_) => Ok(()) };
+        guard::ran(&mut guard, checked.as_ref().is_ok_and(|leaves| *leaves));
+        self.guard = Some(guard);
+        checked.and(result)
+    }
+
+    async fn perform(&mut self, command: Command) -> Result<(), Any> {
         match command {
+            Command::Guard(whole, apps) => self.guard = Some(guard::Guard::new(whole, apps)),
             Command::Tap(target) => {
                 let at = self.locate(target).await?;
                 self.stroke(&[(at, at)], 0.0, 0.0, 0.07, steady).await?

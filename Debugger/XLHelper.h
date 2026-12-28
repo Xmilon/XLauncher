@@ -18,6 +18,8 @@ BOOL XLIsDebugged(void);
 BOOL XLIsOnWiFi(void);
 /// Whether Mobile Data is on and has a connection.
 BOOL XLHasMobileData(void);
+/// Whether a VPN sends 10.7.0.1 back to this iPhone, as Clash Mi does with loopback.yaml. Waits up to half a second.
+BOOL XLHasLoopbackVPN(void);
 /// Memory this process uses, in MB (Guest/Memory.m).
 unsigned long long XLMemoryUse(void);
 /// Percent of one core this process uses now.

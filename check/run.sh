@@ -10,4 +10,5 @@ swiftc -g Sources/{Storage,LauncherState,SigningInfo,ThemeColor,AppLink,IPAApp,I
 "$work/check"
 bash check/renew.sh
 python3 check/phone_mcp.py
+python3 check/agent.py
 if command -v node >/dev/null; then node --test tools/vscode/test/; fi

@@ -24,6 +24,10 @@ enum JIT {
 
     static var isPaired: Bool { FileManager.default.fileExists(atPath: pairingFile.path) }
 
+    static let vpnIsOff = "Clash Mi is off. iOS cards need its VPN."
+
+    static func hasVPN() async -> Bool { await Task.detached { XLHasLoopbackVPN() }.value }
+
     /// Checks the VPN and pairing, and loads Apple's developer image if this is the first time since the iPhone started.
     static func prepare(progress: @escaping @Sendable (String) -> Void) async throws {
         guard let pairing = try? Data(contentsOf: pairingFile) else {

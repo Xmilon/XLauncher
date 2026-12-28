@@ -72,6 +72,14 @@ import UIKit
     private(set) var isShown = false
     private var isOverview = false
     private var isActive = true
+    /// XLauncher shows over this card (Cards.showLauncher): to the app that is like leaving the screen.
+    var isCovered = false {
+        didSet {
+            guard isCovered != oldValue else { return }
+            update()
+            if !isCovered { window?.makeKey() }
+        }
+    }
     private let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterialDark))
     private let header = UILabel()
     private let empty = UILabel()
@@ -347,7 +355,7 @@ import UIKit
         if isOverview { fillDock() }
         animate { self.arrange() }
         for (index, tile) in tiles.enumerated() {
-            let foreground = isActive && isShown && !isOverview && index == current
+            let foreground = isActive && !isCovered && isShown && !isOverview && index == current
             // iOS's own snapshot, because drawing an app from another process into an image comes out black.
             // Also as XLauncher leaves the screen: iOS then takes its picture for the app switcher, and the app itself is blank by then.
             if tile.scene.foreground, !foreground, let picture = tile.scene.controller.view.snapshotView(afterScreenUpdates: false) {

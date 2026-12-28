@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Agents on this PC ask, you answer on the iPhone: XLauncher shows a notification and a page to answer on.
+
+  agent pair       once: turn on Agent in XLauncher, then run this and compare the code
+  agent install    starts the service now and at every login, and prints what Claude Code needs
+  agent uninstall  removes the service
+  agent status     whether the service runs and which iPhone is paired
+  agent notify TEXT
+  agent serve | hook | mcp   used by systemd, by Claude Code's PermissionRequest hook and as an MCP server
+
+The iPhone signs every answer with a key that never leaves it, and a permission needs Face ID there. An answer that is late,
+used before, or not signed for exactly this request counts as none: then the question stays open in the terminal.
+"""
+import asyncio, base64, contextlib, hashlib, json, os, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+STATE = os.path.expanduser("~/.local/share/xlauncher-tools/agent.json")
+SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", os.path.expanduser("~/.local/share/xlauncher-tools")), "xlauncher-agent.sock")
+UNIT = os.path.expanduser("~/.config/systemd/user/xlauncher-agent.service")
+WAIT = 55 * 60 # seconds an answer counts; the hook's own limit is an hour
+AT_THE_PC = 8 # seconds to answer in the terminal before the iPhone rings
+
+
+def control():
+    """The program that talks to the iPhone, and its environment."""
+    program = os.environ.get("XL_CONTROL") or os.path.join(HERE, "control/target/release/phone-control")
+    environment = dict(os.environ)
+    with contextlib.suppress(FileNotFoundError), open(os.path.join(HERE, "local.env")) as lines:
+        values = dict(line.strip().split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+        environment.update({"XL_UDID": values.get("udid", "").strip("'\""), "XL_APP": values.get("app", "").strip("'\"")})
+    return program, environment
+
+
+def phone(*arguments):
+    program, environment = control()
+    done = subprocess.run([program, "device", "agent", *arguments], capture_output=True, text=True, env=environment, timeout=60)
+    if done.returncode:
+        sys.exit(done.stderr.strip() or "The iPhone did not answer.")
+    return done.stdout.strip()
+
+
+# Pairing
+
+def code(device):
+    digits = f"{int.from_bytes(hashlib.sha256((device['answers'] + device['approvals']).encode()).digest()[:8], 'big') % 100_000_000:08}"
+    return digits[:4] + " " + digits[4:]
+
+
+def icon():
+    for path in ("/usr/share/pixmaps/claude-desktop.png", "/usr/share/icons/hicolor/256x256/apps/claude-desktop.png"):
+        if os.path.exists(path):
+            return path
+
+
+def pair():
+    device = phone("keys")
+    if not device:
+        sys.exit("Agent is off. In XLauncher, open Agent (under Developer) and tap Turn on. Then run this again.")
+    device = json.loads(device)
+    print(f"{device['name']} shows this pairing code in XLauncher > Agent?\n\n    {code(device)}\n")
+    if input("Type yes if it is the same: ").strip().lower() not in ("y", "yes"):
+        sys.exit("Not paired.")
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+        json.dump(device, file)
+    if picture := icon():
+        phone("icon", picture)
+    print("Paired.")
+
+
+def paired():
+    try:
+        with open(STATE) as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return None
+
+
+# Answers
+
+def signed(key, payload, signature):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, data in (("key", key.encode()), ("signature", signature)):
+            with open(os.path.join(folder, name), "wb") as file:
+                file.write(data)
+        return subprocess.run(["openssl", "dgst", "-sha256", "-verify", os.path.join(folder, "key"), "-signature", os.path.join(folder, "signature")],
+                              input=payload, capture_output=True).returncode == 0
+
+
+def checked(line, request, sent, device, now=None):
+    """The answer if it is really one to these exact bytes, or None."""
+    try:
+        answer = json.loads(line)
+        payload = base64.b64decode(answer["payload"], validate=True)
+        signature = base64.b64decode(answer["signature"], validate=True)
+        said = json.loads(payload)
+        behavior = said["behavior"]
+        fits = (said["id"], said["nonce"], said["request"]) == (request["id"], request["nonce"], hashlib.sha256(sent).hexdigest())
+        in_time = (now or time.time()) <= request["expires"]
+        expected = {"permission": ("allow", "deny"), "questions": ("answered",)}.get(request["kind"], ())
+    except (ValueError, KeyError, TypeError):
+        return None
+    key = device["approvals" if behavior == "allow" else "answers"]
+    if not (fits and in_time and behavior in expected and signed(key, payload, signature)):
+        return None
+    return {"behavior": behavior, "answers": said.get("answers") or {}, "message": said.get("message")}
+
+
+# Service
+
+waiting = {} # task: the session and tool call it is about
+
+
+async def deliver(request, images):
+    await asyncio.sleep(request.pop("delay", 0))
+    device = paired()
+    if not device:
+        return {"error": "No iPhone is paired. Run tools/agent pair."}
+    request = {**request, "id": secrets.token_hex(12), "nonce": secrets.token_hex(16), "expires": time.time() + WAIT}
+    program, environment = control()
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = os.path.join(temporary, request["id"])
+        os.mkdir(folder)
+        names = []
+        for i, path in enumerate(images):
+            names.append(f"image{i}{os.path.splitext(path)[1].lower()}")
+            shutil.copyfile(path, os.path.join(folder, names[-1]))
+        sent = json.dumps({**request, "images": names}).encode()
+        with open(os.path.join(folder, "request.json"), "wb") as file:
+            file.write(sent)
+        running = None
+        try:
+            while time.time() < request["expires"]:
+                running = await asyncio.create_subprocess_exec(program, "device", "agent", "ask", folder, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                while line := (await running.stdout.readline()).decode().strip():
+                    if line == "delivered":
+                        if request["kind"] == "notice":
+                            return {"behavior": "delivered"}
+                        continue
+                    return checked(line, request, sent, device) or {"error": "The answer was not signed by the paired iPhone, or came too late."}
+                error = (await running.stderr.read()).decode().strip()
+                await running.wait()
+                print(error or "The iPhone did not answer.", flush=True)
+                if "gone from the iPhone" in error:
+                    return {"error": "Dismissed on the iPhone."}
+                await asyncio.sleep(5) # not connected: it rings as soon as it is
+            return {"error": "Nobody answered in time."}
+        except asyncio.CancelledError:
+            # Answered in the terminal.
+            stop = await asyncio.create_subprocess_exec(program, "device", "agent", "cancel", request["id"], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(stop.wait(), 20)
+            raise
+        finally:
+            if running and running.returncode is None:
+                running.kill()
+
+
+async def client(reader, writer):
+    """One request as a line of JSON; the answer is a line too. Hanging up takes the request back."""
+    try:
+        request = json.loads(await reader.readline())
+        if "done" in request:
+            session, call = request["done"]
+            for task, (its_session, its_call, is_main) in list(waiting.items()):
+                if its_session == session and (its_call == call if call else is_main):
+                    task.cancel()
+            return
+        about = request.pop("about", None)
+        images = [path for path in request.pop("images", []) if os.path.isfile(path)]
+        work, gone = asyncio.create_task(deliver(request, images)), asyncio.create_task(reader.read(1))
+        if about:
+            waiting[work] = about
+            work.add_done_callback(waiting.pop)
+        await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+        gone.cancel()
+        work.cancel() # does nothing to a finished one
+        with contextlib.suppress(asyncio.CancelledError):
+            await work
+        if work.cancelled():
+            return
+        writer.write(json.dumps(work.result()).encode() + b"\n")
+        await writer.drain()
+    except (ValueError, OSError) as error:
+        print(f"Request failed: {error}", flush=True)
+    finally:
+        writer.close()
+
+
+async def serve():
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(SOCKET)
+    os.umask(0o077)
+    server = await asyncio.start_unix_server(client, SOCKET, limit=16 * 1024 * 1024)
+    print("Ready.", flush=True)
+    async with server:
+        stop = asyncio.Event()
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+        await stop.wait()
+
+
+def send(request):
+    """The answer, or None if there is none because it is no longer needed."""
+    with socket.socket(socket.AF_UNIX) as link:
+        try:
+            link.connect(SOCKET)
+        except OSError:
+            return {"error": "The service does not run. Start it with tools/agent install."}
+        link.sendall(json.dumps(request).encode() + b"\n")
+        with link.makefile() as answer:
+            line = answer.readline()
+        return json.loads(line) if line else None
+
+
+# Claude Code
+
+def call_of(event):
+    """The same for a permission request and for the finished call. The answers are only in the second."""
+    given = {key: value for key, value in event["tool_input"].items() if key != "answers"}
+    return hashlib.sha256(json.dumps([event["tool_name"], given], sort_keys=True).encode()).hexdigest()
+
+
+def request_for(event):
+    name, given = event["tool_name"], event["tool_input"]
+    request = {"agent": "Claude", "place": os.path.basename(event.get("cwd", ""))}
+    if name == "AskUserQuestion":
+        return {**request, "kind": "questions", "title": "Question", "questions": given["questions"]}
+    request["kind"] = "permission"
+    if name == "ExitPlanMode":
+        return {**request, "title": "Start with this plan?", "text": given.get("plan", "")}
+    if name == "Bash":
+        return {**request, "title": "Run a command?", "text": given.get("description"), "detail": given.get("command", "")}
+    return {**request, "title": f"Use {name}?", "detail": "\n\n".join(f"{key}:\n{value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)}" for key, value in given.items())}
+
+
+def decision(event, answer):
+    """What Claude Code gets, or None to leave it to the terminal."""
+    if not answer or "error" in answer:
+        return None
+    if answer["behavior"] == "deny":
+        chosen = {"behavior": "deny", "message": answer["message"] or "Denied on the iPhone."}
+    elif answer["behavior"] == "answered":
+        chosen = {"behavior": "allow", "updatedInput": {**event["tool_input"], "answers": answer["answers"]}}
+    else:
+        chosen = {"behavior": "allow", "updatedInput": event["tool_input"]}
+    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": chosen}}
+
+
+def hook():
+    event = json.load(sys.stdin)
+    session = event["session_id"]
+    if event["hook_event_name"] != "PermissionRequest":
+        # Claude Code does not tell the waiting hook that the terminal was faster, but it reports what happens next:
+        # the call ran, or the turn is over. Subagents go on after that.
+        send({"done": [session, call_of(event) if "tool_input" in event else None]})
+    elif paired() and (said := decision(event, send({**request_for(event), "delay": AT_THE_PC, "about": [session, call_of(event), "agent_id" not in event]}))):
+        print(json.dumps(said))
+
+
+# MCP
+
+IMAGES = {"type": "array", "items": {"type": "string"}, "description": "Paths of pictures on this PC to show with it"}
+TOOLS = [
+    {"name": "ask", "description": "Asks the user on their iPhone and waits for the answer, up to 55 minutes. For questions with choices, several choices or free text (no options), with pictures if they help.",
+     "inputSchema": {"type": "object", "required": ["questions"], "properties": {
+         "text": {"type": "string", "description": "What the user needs to know first (Markdown)"}, "images": IMAGES,
+         "questions": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["question"], "properties": {
+             "question": {"type": "string"}, "multiSelect": {"type": "boolean"},
+             "options": {"type": "array", "items": {"type": "object", "required": ["label"], "properties": {"label": {"type": "string"}, "description": {"type": "string"}, "preview": {"type": "string"}}}}}}}}}},
+    {"name": "notify", "description": "Sends the user a notification on their iPhone, without waiting for an answer.",
+     "inputSchema": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "text": {"type": "string"}, "images": IMAGES}}},
+]
+
+
+def call(name, given):
+    request = {"agent": "Claude", "place": os.path.basename(os.getcwd()), "text": given.get("text"), "images": [os.path.abspath(path) for path in given.get("images") or []]}
+    if name == "ask":
+        questions = [{**question, "options": question.get("options") or []} for question in given["questions"]]
+        answer = send({**request, "kind": "questions", "title": "Question", "questions": questions})
+    elif name == "notify":
+        answer = send({**request, "kind": "notice", "title": given["title"]})
+    else:
+        answer = {"error": f"No such tool: {name}"}
+    answer = answer or {"error": "The service stopped."}
+    return "error" not in answer, answer.get("error") or (json.dumps(answer["answers"], ensure_ascii=False) if name == "ask" else "Sent.")
+
+
+def mcp():
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        request = json.loads(line)
+        if "id" not in request:
+            continue # a notification
+        method, params = request.get("method"), request.get("params") or {}
+        reply = {"result": {}}
+        if method == "initialize":
+            reply["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}}, "serverInfo": {"name": "agent", "version": "1.0.0"}}
+        elif method == "tools/list":
+            reply["result"] = {"tools": TOOLS}
+        elif method == "tools/call":
+            try:
+                worked, text = call(params.get("name"), params.get("arguments") or {})
+            except (KeyError, TypeError) as error:
+                worked, text = False, f"Wrong arguments: {error}"
+            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": not worked}
+        elif method != "ping":
+            reply = {"error": {"code": -32601, "message": "Method not found"}}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], **reply}), flush=True)
+
+
+# Service file
+
+def hooks():
+    command = {"type": "command", "command": f"{os.path.join(HERE, 'agent')} hook"}
+    over = ("PostToolUse", "PostToolUseFailure", "Stop", "Interrupt", "UserPromptSubmit", "SessionEnd")
+    return {"PermissionRequest": [{"hooks": [{**command, "timeout": 3600}]}], **{event: [{"hooks": [{**command, "async": True}]}] for event in over}}
+
+
+def install():
+    if not os.path.exists(control()[0]):
+        subprocess.run(["cargo", "build", "--release", "--manifest-path", os.path.join(HERE, "control/Cargo.toml")], check=True)
+    os.makedirs(os.path.dirname(UNIT), exist_ok=True)
+    with open(UNIT, "w") as file:
+        file.write(f"[Unit]\nDescription=Asks on the iPhone for agents on this PC\n\n[Service]\nExecStart={os.path.join(HERE, 'agent')} serve\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "xlauncher-agent.service"], check=True)
+    subprocess.run(["systemctl", "--user", "restart", "xlauncher-agent.service"], check=True)
+    print("The service runs, and starts at every login. For Claude Code, add this to the hooks in its settings.json:\n")
+    print(json.dumps(hooks(), indent=2))
+    print(f"\nAnd for questions with pictures: claude mcp add --scope user agent {os.path.join(HERE, 'agent')} mcp")
+
+
+def uninstall():
+    subprocess.run(["systemctl", "--user", "disable", "--now", "xlauncher-agent.service"])
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(UNIT)
+
+
+def status():
+    device = paired()
+    print("Paired with " + device["name"] if device else "No iPhone is paired.")
+    subprocess.run(["systemctl", "--user", "--no-pager", "--lines=5", "status", "xlauncher-agent.service"])
+
+
+def main():
+    commands = {"pair": pair, "install": install, "uninstall": uninstall, "status": status, "hook": hook, "mcp": mcp, "serve": lambda: asyncio.run(serve())}
+    if sys.argv[1:2] == ["notify"] and len(sys.argv) > 2:
+        answer = send({"kind": "notice", "agent": "Agent", "title": " ".join(sys.argv[2:])})
+        sys.exit((answer or {}).get("error"))
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit(__doc__.strip())
+    commands[sys.argv[1]]()
+
+
+if __name__ == "__main__":
+    main()

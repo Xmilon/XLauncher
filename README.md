@@ -91,6 +91,7 @@ Claude gets only the iPhone's screen, not the computer's files. It sees everythi
 | XLauncher will not open after a week | Install it again, step 4. Do not delete it: that deletes your apps' data |
 | "Could not sign the app" | Import the certificate again. It changes if another tool makes a new one |
 | JIT: "The loopback VPN is off" | Turn on Clash Mi with `loopback.yaml`. Away from Wi-Fi, set up **Settings > JIT > Away from Wi-Fi**, or turn off Mobile Data while the app opens |
+| "Clash Mi is off" when you open an app | iOS cards need its VPN for each new card. Turn on Clash Mi with `loopback.yaml`, or tap **Open inside XLauncher**. If the VPN is on but another profile is selected, the message is the same |
 | JIT stopped after an iOS update | Make and import a new pairing file |
 | An empty card opens before an app | The icon is from the **XLauncher icons** profile of an older version. Remove that profile in the Settings app under **General > VPN & Device Management**, then add the icons again in **Settings > Home Screen icons** |
 | An installation hangs | Go to the Home Screen and pause music playing in XLauncher, then try again |

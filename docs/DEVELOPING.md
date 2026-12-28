@@ -138,7 +138,9 @@ The password, the token and the anisette identity live in the Keychain (this dev
 - **An install makes iOS forget the ready-made shortcuts**, and their icons do nothing until XLauncher hands over its apps again. `Launcher.updateHomeIcons` does so at every start, also when an icon starts it in the background: the first tap after an install fails, the next one works.
 - **XLauncher's own window is the connected one without an app.** Do not remember it by its session ID: an app can take that window over later.
 - **After a cold start the first window always shows XLauncher**, unless a link or a new card started it (`Cards.appeared`). So a card tapped after iOS stopped XLauncher shows XLauncher too.
-- Swiping a card away calls `sceneDidDisconnect` at once, but the session stays in `openSessions`. `requestSceneSessionDestruction` did not remove old cards from the switcher.
+- **When iOS stops XLauncher, its cards stay in the switcher but are not loaded.** A new process cannot jump to them reliably, and only the card on the screen last comes back by itself. Opening XLauncher's own card anew would leave two, so `Cards.showLauncher` then shows XLauncher over the app in the current card (`covers`). An app whose old card is not loaded still gets a second one.
+- Swiping a card away calls `sceneDidDisconnect` at once, but the session stays in `openSessions`, also when XLauncher was not running. So `Cards.recent` keeps its own list. UIKit refuses `requestSceneSessionDestruction` and `requestSceneSessionActivation` on an iPhone ("The current device does not support multiple scenes"), also with `supportsMultipleScenes` overridden.
+- **The VPN check** (`XLHasLoopbackVPN`) listens on a port and calls it through 10.7.0.1. Only a VPN that loops back delivers that call, so another profile or VPN counts as off, and Mobile Data does not matter. iOS does not say which app runs the VPN. `Cards.open` checks only when it needs a new card, and `Launcher` then asks. An icon runs in the background, so its action fails with the same text instead.
 - iOS calls every card XLauncher. `UIScene.title` and `subtitle` do not show on an iPhone (27.2), and no icon per window was found. Only an app installed on its own has its own card name and icon.
 
 **Home Screen icons.** They are App Shortcuts: `HomeIcons` (`OpenAppIntent.swift`) lists every app under XLauncher in Shortcuts with its name and icon, and touching and holding one there offers **Add to Home Screen**. Settings only opens that page: no app can add an icon itself. With iOS cards the action runs in the background and brings up the app's own card. Otherwise it calls `continueInForeground` and opens the app inside XLauncher's one card. `alwaysConfirm: false` matters, or iOS asks on every tap. `Metadata.appintents` needs `supportedModes` 9 (background 1 + dynamic foreground 8), `ForegroundContinuable`, `autoShortcuts` and `autoShortcutProviderMangledName`. The Siri phrase files Xcode also makes are not needed for the icons. Do not go back to icons from a configuration profile (web clips): they open an empty web page first, which stays as a card, and iOS drops `TargetApplicationBundleIdentifier` from a profile that no company manages.
@@ -160,6 +162,17 @@ tools/inject/target/release/iosxinject install Tweaks/MyTweak.deb APP
 - **Load commands.** Tweaks look for Substrate and their other libraries where a jailbreak has them. `MachO.prepared` rewrites those paths and keeps only the arm64 part. A library without room for that in its header, or with only arm64e, is refused.
 - **zstd.** iOS cannot unpack it, so `iosxinject` repacks such a `.deb` first. In XLauncher itself it is refused.
 - **Inside an app**, `CADisplayLink` never fires in the helper process, `UIUpdateLink` does. A tap recognizer on the window does not get touches on a button; a long press of 0 seconds does.
+
+## Agent
+
+A free account has no push notifications, so the PC brings them: `tools/agent serve` runs `phone-control device agent ask`, which copies a folder with `request.json` and pictures to `Library/XLauncher/agent/ID` and wakes XLauncher through CoreDevice's app service with `__ActivateSuspended`. XLauncher then runs in the background, posts a local notification and opens no card, whether it was stopped or suspended (iOS 27.2, over USB). The answer goes into the same folder as `answer.json`.
+
+- **Only signed answers count.** The iPhone has two keys in its Secure Enclave: one for answers, and one for allowing something, which iOS uses only after Face ID or the passcode. The signature covers the hash of the exact request, a nonce and the time. The PC knows the public keys from `tools/agent pair`. Anything else counts as no answer, and the question stays open in the terminal.
+- **Claude Code** shows its question in the terminal while a `PermissionRequest` hook waits, and the first answer wins. The iPhone rings after 8 seconds. Nothing tells the waiting hook that the terminal was faster, so the same command also listens to `PostToolUse`, `Stop`, `Interrupt` and others, and takes the request back.
+- **Answers to AskUserQuestion** go into `updatedInput.answers`: question to label, several labels joined with a comma, or any typed text.
+- **The page is a window of its own** over whatever the card shows, so a tapped notification needs no other card.
+- **`didReceive` for notifications must finish on the main thread.** The async version does not, and UIKit stopped XLauncher for it.
+- **Not yet:** without the cable. Files go through house_arrest, which needs USB here.
 
 ## Mobile Data
 

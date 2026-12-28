@@ -107,6 +107,7 @@ async fn watch(shared: &Shared, asks: &mut mpsc::Receiver<Ask>) -> Result<(), An
     eprintln!("Showing {name}.");
     let mut frames = h264::Depacketizer::default();
     let (mut sender, mut wanted, mut asked) = (None, true, Instant::now());
+    let mut request = 0u8; // the iPhone may take one with the number of the last as a repeat, and ignore it
     let mut finger: Option<File> = None; // tools/phone's lock, while a finger is down
     loop {
         tokio::select! {
@@ -148,7 +149,8 @@ async fn watch(shared: &Shared, asks: &mut mpsc::Receiver<Ask>) -> Result<(), An
         }
         // A new viewer, or a lost packet: the picture can only start again at a key frame.
         if let Some(port) = sender && wanted && asked.elapsed() > Duration::from_millis(300) {
-            timeout(Duration::from_secs(2), video.send_to(port, build_keyframe_request(ssrc, "xlauncher", ssrc, &[], 0))).await.map_err(|_| "The iPhone stopped answering.")??;
+            timeout(Duration::from_secs(2), video.send_to(port, build_keyframe_request(ssrc, "xlauncher", ssrc, &[], request))).await.map_err(|_| "The iPhone stopped answering.")??;
+            request = request.wrapping_add(1);
             (wanted, asked) = (false, Instant::now());
         }
     }

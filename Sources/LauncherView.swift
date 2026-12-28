@@ -6,7 +6,7 @@ struct LauncherView: View {
     @AppStorage("theme") private var theme = ThemeColor.standard
     @AppStorage(Renewal.askedKey) private var askedRenewal = false
     @State private var signsIn = false
-
+    @State private var setsUpVPN = false
 
     var body: some View {
         dialogs
@@ -38,6 +38,14 @@ struct LauncherView: View {
                 Button("Open Clash Mi") { UIApplication.shared.open(JIT.clashMiConnect) }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("\($0.reason)\n\nSettings > JIT shows what is missing.") }
+            .alert("Clash Mi is off", isPresented: Binding(get: { launcher.needsVPN != nil }, set: { if !$0 { launcher.needsVPN = nil } }), presenting: launcher.needsVPN) { app in
+                if UIApplication.shared.canOpenURL(JIT.clashMiConnect) {
+                    Button("Open Clash Mi") { UIApplication.shared.open(JIT.clashMiConnect) }
+                } else { Button("Set up") { setsUpVPN = true } }
+                Button("Open inside XLauncher") { Cards.openInside(app, withJIT: app.needsJIT) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in Text("iOS cards need its VPN. Turn it on, or open the app inside XLauncher this time.") }
+            .sheet(isPresented: $setsUpVPN) { NavigationStack { JITView() } }
             .alert("Close your open apps?", isPresented: Binding(get: { launcher.closesOthers != nil }, set: { _ in }), presenting: launcher.closesOthers) { app in
                 Button("Open \(app.name)", role: .destructive) { launcher.open(app) }
                 Button("Cancel", role: .cancel) { launcher.closesOthers = nil }

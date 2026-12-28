@@ -32,6 +32,8 @@ struct JITProblem: Identifiable {
     var offerIcons = false
     var importsCertificate = false
     var jitProblem: JITProblem?
+    /// Got no iOS card because the VPN is off: asks what to do.
+    var needsVPN: IPAApp?
     /// Waits for a yes before closing the apps kept open.
     var closesOthers: IPAApp?
     let signing = SigningInfo.current()
@@ -234,7 +236,8 @@ struct JITProblem: Identifiable {
                     Switcher.shared.onError = { self.message = $0 }
                     let jit = app.needsJIT && withJIT
                     if let card { card.open(app, withJIT: jit) } else if !Cards.isOn { Switcher.shared.open(app, withJIT: jit) } else if await !Cards.open(app, withJIT: jit) {
-                        Cards.visible.open(app, withJIT: jit)
+                        // "Open without JIT" was the answer to the same question.
+                        if Cards.vpnIsOff, jit || !app.needsJIT { needsVPN = app; Cards.showQuestion() } else { Cards.openInside(app, withJIT: jit) }
                     }
                 } else {
                     if app.needsJIT, !withJIT { try JIT.skipOnce() }
@@ -260,7 +263,7 @@ struct JITProblem: Identifiable {
             openingFromIcon = app
             Task {
                 while busy != nil { try? await Task.sleep(for: .seconds(0.05)) }
-                if message == nil, jitProblem == nil { try? await Task.sleep(for: .seconds(1)) } // the app fades in over it
+                if message == nil, jitProblem == nil, needsVPN == nil { try? await Task.sleep(for: .seconds(1)) } // the app fades in over it
                 openingFromIcon = nil
             }
         } else { message = "That app is not installed." }

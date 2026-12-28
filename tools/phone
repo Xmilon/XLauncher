@@ -17,6 +17,8 @@
 #   serve [--port 7310]  the live screen and touches for a browser or VS Code, until Ctrl+C: docs/device-protocol.md
 #   shot FILE.png|.jpg   still [SECONDS]       wait SECONDS        (still: until nothing moves)
 #   do "COMMAND" "COMMAND" ...                 several in a row, much faster; or - to read them from input
+#   only BUNDLE_ID ...   careful [BUNDLE_ID ...]   first in a "do": the commands after it fail unless one of these apps is in front
+#                        (careful: also the Home Screen and Apple's apps, except private ones; tools/control/src/guard.rs)
 #
 #   install FILE.ipa     XLauncher installs it the next time it opens
 #   log                  what the debugger said the last time an app opened with JIT

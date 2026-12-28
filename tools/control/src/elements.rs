@@ -22,6 +22,8 @@ pub struct Front {
     /// The first thing on the screen, by its identifier or else its label.
     pub first: String,
     start: Id,
+    /// The program's file on the iPhone.
+    pub path: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -92,7 +94,7 @@ async fn front(phone: &mut Phone) -> Result<Front, Any> {
     let running = AppServiceClient::connect_rsd(&mut phone.adapter, &mut phone.services).await?.list_processes().await?;
     let path = running.into_iter().find(|p| p.pid == pid).and_then(|p| p.executable_url).map(|u| u.relative).unwrap_or_default();
     let name = if name.is_empty() { path.rsplit('/').next().unwrap_or_default().into() } else { name }; // the program's, when the app gives none
-    Ok(Front { name, inside: path.contains("/LiveProcess.appex/"), system: path.ends_with("/SpringBoard"), first: shown, start })
+    Ok(Front { name, inside: path.contains("/LiveProcess.appex/"), system: path.ends_with("/SpringBoard"), first: shown, start, path })
 }
 
 /// What is in front, and the page if it is the Home Screen.

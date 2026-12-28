@@ -54,6 +54,10 @@ Screenshots and `tree` can show private things. Only keep shots of XLauncher and
 
 `tools/claude-phone` starts Claude Code with Remote Control and only the iPhone's screen as tools (`tools/phone-mcp`, an MCP server over `tools/phone do`). Without the cable `tools/phone` finds the iPhone over Wi-Fi with the pairing file from `tools/phone pair`; copying files (`install`, `log`) still needs the cable. Test it with `python3 check/phone_mcp.py`, and for real with `tools/claude-phone -p "What is on the screen?"`.
 
+## Ask the user on the iPhone
+
+`tools/agent` sends questions and permission requests from agents on the PC to XLauncher's **Agent** (Developer section), over the cable. `tools/agent install` makes it a systemd user service, `tools/agent pair` connects the iPhone once Agent is on; the user compares the code. Claude Code uses it through hooks, other agents through `tools/agent mcp` (`ask`, `notify`). Never approve a permission for the user there: that is what Face ID is for. Test it with `python3 check/agent.py`; how it works is in [Agent](docs/DEVELOPING.md#agent).
+
 ## Phone control without a computer
 
 Settings > Phone control starts the same control inside XLauncher: `Control/XLControl.swift` and `tools/control/src/ios.rs` become `XLControl.dylib`, which reaches iOS through the loopback VPN like JIT. It serves the tools of `tools/control/src/tools.json` over MCP on 127.0.0.1:7311, only with the token from the setup command. It plays silence to stay awake, which blocks installs: `InstallSignal` turns it off first. Test the logic with `cargo test --release` in `tools/control`.

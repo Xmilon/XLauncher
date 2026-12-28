@@ -6,6 +6,7 @@
 //!   device tweak …           installs, removes or switches a tweak in an app: see tweak()
 //!   device install FILE.ipa  XLauncher installs and opens it: copies it over and starts XLauncher again
 //!   device logs BUNDLE_ID    what the app writes to stdout and stderr, live (needs Developer on)
+//!   device agent …           asks something in XLauncher's Agent and waits for the answer: see agent()
 //!   device crashes FOLDER    copies XLauncher's crash reports that are not there yet, and prints their paths
 
 use crate::{Any, Phone};
@@ -40,6 +41,7 @@ pub async fn run(provider: &dyn IdeviceProvider, arguments: &[String]) -> Result
         "tweak" => tweak(provider, argument(1)?, argument(2)?, argument(3)?).await?,
         "logs" => logs(provider, argument(1)?).await?,
         "crashes" => crashes(provider, argument(1)?).await?,
+        "agent" => agent(provider, argument(1)?, arguments.get(2).map_or("", String::as_str)).await?,
         other => return Err(format!("Unknown device command: {other}").into()),
     }
     Ok(())
@@ -126,6 +128,61 @@ async fn tweaks(afc: &mut AfcClient, app: &str) -> Vec<Value> {
         list.push(tweak);
     }
     list
+}
+
+/// For tools/agent. XLauncher (Sources/Agent.swift) signs its answers, so nothing here has to be trusted.
+///   agent keys          the public keys of this iPhone's Agent, or nothing while it is off
+///   agent icon FILE     the picture that notifications show
+///   agent ask FOLDER    copies the request in FOLDER (its name is the ID), wakes XLauncher and prints the answer once there is one
+///   agent cancel ID     takes a request back
+async fn agent(provider: &dyn IdeviceProvider, action: &str, given: &str) -> Result<(), Any> {
+    const HOME: &str = "/Library/XLauncher/agent";
+    let mut afc = files(provider).await?;
+    match action {
+        "keys" => if let Ok(keys) = read(&mut afc, &format!("{HOME}/device.json")).await { println!("{}", String::from_utf8_lossy(&keys)); },
+        "icon" => write(&mut afc, &format!("{HOME}/icon.png"), &std::fs::read(given)?).await?,
+        "ask" => {
+            let id = std::path::Path::new(given).file_name().and_then(|n| n.to_str()).ok_or("The folder has no name.")?;
+            let place = format!("{HOME}/{id}");
+            // After a lost connection the request is there already, maybe with its answer.
+            if !exists(&mut afc, &place).await {
+                // XLauncher watches HOME, so the folder must be complete when it shows up there.
+                let draft = format!("{HOME}-{id}");
+                let _ = afc.remove_all(&draft).await;
+                afc.mk_dir(&draft).await?;
+                for file in std::fs::read_dir(given)? {
+                    let file = file?;
+                    write(&mut afc, &format!("{draft}/{}", file.file_name().to_string_lossy()), &std::fs::read(file.path())?).await?;
+                }
+                afc.rename(&draft, &place).await?;
+                wake(provider).await?;
+            }
+            println!("delivered");
+            loop {
+                if let Ok(answer) = read(&mut afc, &format!("{place}/answer.json")).await {
+                    println!("{}", String::from_utf8_lossy(&answer));
+                    let _ = afc.remove_all(&place).await;
+                    return Ok(());
+                }
+                if !exists(&mut afc, &place).await { return Err("The request is gone from the iPhone.".into()); }
+                sleep(Duration::from_secs(1)).await;
+            }
+        }
+        "cancel" => {
+            if afc.remove_all(&format!("{HOME}/{given}")).await.is_ok() { wake(provider).await?; }
+        }
+        other => return Err(format!("Unknown agent command: {other}").into()),
+    }
+    Ok(())
+}
+
+/// Starts or resumes XLauncher without showing it: no card opens, and the app on the screen stays.
+async fn wake(provider: &dyn IdeviceProvider) -> Result<(), Any> {
+    let mut phone = Phone::connect(provider, String::new()).await?;
+    let options = plist::Dictionary::from_iter([("__ActivateSuspended", plist::Value::Boolean(true))]);
+    AppServiceClient::connect_rsd(&mut phone.adapter, &mut phone.services).await?
+        .launch_application(xlauncher(provider).await?, &[], false, false, None, Some(options), None).await?;
+    Ok(())
 }
 
 /// What stands between the PC and XLauncher, for iosxinject (tools/inject). lib.rs answers no_cable itself.
