@@ -13,13 +13,13 @@ main() {
     # The one thing it needs from the system: usbmuxd talks to iPhones on USB.
     if ! PATH=$PATH:/usr/sbin:/sbin command -v usbmuxd >/dev/null; then
         echo "Installing usbmuxd, which talks to iPhones on USB."
-        if command -v pacman >/dev/null; then root pacman -S --needed --noconfirm usbmuxd
+        if command -v pacman >/dev/null; then root pacman -S --needed --noconfirm usbmuxd || root pacman -Sy --needed --noconfirm usbmuxd # its list may be old
         elif command -v apt-get >/dev/null; then root apt-get update && root apt-get install -y usbmuxd
         elif command -v dnf >/dev/null; then root dnf install -y usbmuxd
         elif command -v zypper >/dev/null; then root zypper --non-interactive install usbmuxd
         else die "Install usbmuxd with your package manager, then run this again."; fi
         # It starts when an iPhone is plugged in; for one that is in already, this says so again.
-        if command -v udevadm >/dev/null; then root udevadm trigger --action=add --subsystem-match=usb || true; fi
+        if command -v udevadm >/dev/null; then root udevadm trigger --action=add --subsystem-match=usb 2>/dev/null || true; fi
     fi
     bin=$HOME/.local/bin
     mkdir -p "$bin"
