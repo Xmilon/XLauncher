@@ -60,6 +60,7 @@ struct JITProblem: Identifiable {
     func activate() async {
         refresh()
         Renewal.shared.importFromPC()
+        certificateFromPC()
         if busy == nil { Task { await Renewal.shared.renewIfDue() } }
         // Left over from a JIT app that ended before it could turn Mobile Data on again.
         if let made = try? JIT.mobileDataOff.resourceValues(forKeys: [.creationDateKey]).creationDate, made < .now - 60 { JIT.turnOnMobileData() }
@@ -388,6 +389,14 @@ struct JITProblem: Identifiable {
         }) else { return false }
         hasCertificate = true
         return true
+    }
+
+    /// The computer's xlauncher (tools/installer/src/phone.rs) leaves its certificate here after an install.
+    private func certificateFromPC() {
+        let file = sharedFolder.appending(path: "certificate.p12")
+        guard let data = try? Data(contentsOf: file) else { return }
+        try? FileManager.default.removeItem(at: file)
+        if let problem = XLImportCertificate(data, "XLauncher") { message = "The certificate from the computer: \(problem)" } else { hasCertificate = true }
     }
 
     // MARK: App data

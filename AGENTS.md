@@ -4,7 +4,7 @@ You are helping someone install, use or develop XLauncher: an iPhone app that ru
 
 ## Rules
 
-- **Never revoke a certificate** without asking. A free account has few, and revoking one breaks apps signed with it. Run `xtool install` with `</dev/null`, so it can never answer yes to a revoke prompt.
+- **Never revoke a certificate** without asking. A free account has few, and revoking one breaks apps signed with it. `xlauncher` (`tools/installer`) never does. Run `xtool install` with `</dev/null`, so it can never answer yes to a revoke prompt.
 - **Never delete XLauncher from the iPhone.** That deletes every app inside and all their data. To fix it, install it again over the old one.
 - **Never commit** `tools/local.env`, `.p12` files, pairing files, certificates, the iPhone's UDID or the Apple team ID. Do not paste them into chats, issues or logs either.
 - **Ask before using another app slot.** A free account has three apps on the phone, and XLauncher is one.
@@ -12,7 +12,7 @@ You are helping someone install, use or develop XLauncher: an iPhone app that ru
 
 ## Install for a user (Windows or Linux)
 
-On Linux, `tools/xlauncher install` does the computer's part; the user types their Apple account into it themselves. Test it with `bash check/xlauncher.sh`. On Windows, follow "Install it" in [README.md](README.md). The user does the clicks in [Impactor](https://github.com/claration/Impactor/releases/latest) and on the iPhone; you tell them what to click and check what you can. On Linux, `idevice_id -l` shows whether the iPhone is connected and trusted.
+One line does the computer's part, `install.sh` on Linux and `install.ps1` on Windows: see "Install it" in [README.md](README.md). It fetches our program `xlauncher` (`tools/installer`, in Rust), which signs in, signs and installs. The user types their Apple account and the code into it themselves: never ask for them. Then you tell them the steps on the iPhone. On Linux, `idevice_id -l` shows whether the iPhone is connected and trusted.
 
 ## Install as a developer (Linux)
 
@@ -22,14 +22,14 @@ On Linux, `tools/xlauncher install` does the computer's part; the user types the
 
 It stops and says what to install when a tool is missing. `xtool setup` needs the user: it asks for their Apple account and for Xcode.xip from Apple. Windows works only through WSL, untested.
 
-After the first install, the user imports the signing certificate in XLauncher: `tools/export-certificate cert.p12`, send it to the phone, import it under **Import certificate**, then delete the file.
+`xlauncher install` hands XLauncher the certificate, the sign-in and the pairing file by itself.
 
 ## Build and test
 
 ```bash
 ./build.sh                                     # makes XLauncher.ipa
 bash check/run.sh                              # tests that run on the PC
-xtool install --usb XLauncher.ipa </dev/null   # the iPhone must be on the Home Screen, or it can hang
+cargo run --release --manifest-path tools/installer/Cargo.toml -- install XLauncher.ipa   # signs and installs; asks for a sign-in only in a terminal
 ```
 
 On Linux, SourceKit errors like "No such module UIKit" are noise: only `./build.sh` counts.
@@ -90,6 +90,6 @@ The full list is in [docs/DEVELOPING.md](docs/DEVELOPING.md#things-that-took-a-w
 - iOS answers one screenshot per USB connection, and touches work only while the screen's video stream runs. `tools/phone` handles both.
 - Installing with `Sources/OpenAppIntent.swift` changed: keep `Sources/Metadata.appintents` in step, or Shortcuts loses the action.
 - Home Screen icons are App Shortcuts, never web clips from a profile, and links go to the window used last. Read [iOS cards and Mobile Data](docs/DEVELOPING.md#ios-cards) before changing either.
-- An install hangs while XLauncher is open or one of its apps still runs, such as music in the background. Go to the Home Screen, check that it really left, and pause the music first. `tools/renew/renew.sh` closes the apps itself.
+- An install hangs while XLauncher is open or one of its apps still runs, such as music in the background. Go to the Home Screen, check that it really left, and pause the music first. `xlauncher` closes the apps itself.
 - Free accounts get no usable app group, so XLauncher talks to its widget over a loopback connection.
 - Every 7 days the signature runs out. Install again; never delete.

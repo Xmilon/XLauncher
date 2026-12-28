@@ -10,5 +10,6 @@ tools/local.env
 Apps/*/xtool/
 Apps/*/.bsp/
 tools/control/target/
+tools/installer/target/
 Tweaks/*.deb
 release/

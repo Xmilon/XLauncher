@@ -29,7 +29,9 @@ import UserNotifications
             let pc = try JSONDecoder().decode(PC.self, from: data)
             // Apple ties the token to the machine that got it, so the PC's anisette machine comes along.
             try Keychain.set("anisette", pc.machine)
-            try Keychain.set("account", Account(appleID: pc.appleID, password: ""))
+            // The password from signing in on the iPhone stays: with it the next sign-in needs no PC.
+            let known = Keychain.value("account", as: Account.self)
+            try Keychain.set("account", Account(appleID: pc.appleID, password: known?.appleID.lowercased() == pc.appleID.lowercased() ? known?.password ?? "" : ""))
             try Keychain.set("session", DeveloperServices.Session(adsid: pc.adsid, token: pc.token, expiry: Date(timeIntervalSince1970: pc.expiry)))
             appleID = pc.appleID
             note(error: nil)
@@ -148,7 +150,7 @@ import UserNotifications
         guard let certificate = DeveloperServices.certificate(try await services.certificates(), der: der, serial: serial) else {
             throw InstallError("""
                 The certificate XLauncher signs with is no longer on your Apple account, probably because the PC made a new one. \
-                Export it again on the PC (tools/export-certificate) and import it under Import certificate. \
+                On the PC, run xlauncher renew: it hands over the new one. \
                 XLauncher never makes a certificate itself: that would stop the PC's.
                 """)
         }

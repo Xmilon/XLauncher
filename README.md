@@ -34,56 +34,58 @@ A free Apple account lets you have three apps of your own on an iPhone. XLaunche
 - **Tweaks**: add `.deb` files that change how an app looks or works, in the app's settings (touch and hold it) or from a Linux computer with [iosxinject](docs/DEVELOPING.md#tweaks). Switch them off or remove them again there. A tweak can see everything the app can, so only add ones you trust. Ones that need a jailbreak do not work
 - **Home Screen icons** that open your apps directly: **Settings > Home Screen icons**, three taps for each app. Also widgets with news from your apps, and reminders before your apps expire
 - **Updates itself**: when a new version is out, the Apps page and a notification say so. It downloads, shows what's new and installs on the iPhone, no computer needed. This uses the JIT setup below; without it, update from the computer as when renewing
-- **Renews itself**: sign in once with your Apple account (in the **Updater**, or when XLauncher asks), and it renews its 7 days on the iPhone when 2 days are left. Uses the JIT setup too; renewing from the computer still works. Developers who use xtool can skip the password: `tools/phone signin` hands XLauncher the PC's sign-in instead
+- **Renews itself**: it renews its 7 days on the iPhone when 2 days are left. The installer below hands it your sign-in, or sign in on the iPhone (in the **Updater**, or when XLauncher asks). Uses the JIT setup too; `xlauncher renew` on the computer always works
 
 Tested on an iPhone 15 Pro Max with iOS 27.2. It needs iOS 26 or later.
 
-## Install it (Linux, one line)
+## Install it (Linux or Windows, one line)
 
-You need a cable and an Apple account. A second, unused Apple account is the careful choice. Connect the iPhone, unlock it, tap **Trust**, and run:
+You need a cable and an Apple account. A second, unused Apple account is the careful choice. Connect the iPhone, unlock it, tap **Trust**, and run one line on the computer.
+
+**Linux**, in a terminal:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/Xmilon/XLauncher/main/tools/xlauncher)" xlauncher install
+curl -fsSL https://raw.githubusercontent.com/Xmilon/XLauncher/main/install.sh | sh
 ```
 
-It says what is missing on your computer, downloads [xtool](https://github.com/xtool-org/xtool) and XLauncher's newest release, asks for your Apple account and installs. Then it lists the few steps on the iPhone. After that:
+**Windows**, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Xmilon/XLauncher/main/install.ps1 | iex
+```
+
+It installs what is missing (on Linux `usbmuxd`, on Windows Apple's USB driver) and our own small program `xlauncher`. That asks for your Apple account, signs XLauncher and puts it on the iPhone. You need no iTunes, Impactor, xtool or anything else. Then, on the iPhone, only the first time:
+
+1. Go to Settings > General > **VPN & Device Management**, tap your account and trust it.
+2. Go to Settings > Privacy & Security > **Developer Mode**, turn it on and restart.
+3. Open XLauncher. Your certificate and sign-in are already in it. Tap **+** and pick an `.ipa`.
+
+After that:
 
 | Command | What it does |
 |---|---|
-| `xlauncher update` | Installs the newest version. Your apps and their data stay |
+| `xlauncher update` | Installs the newest version of XLauncher and of this program. Your apps and their data stay |
 | `xlauncher renew` | 7 more days for the version you have |
-| `xlauncher certificate cert.p12` | Makes the file for **Import certificate** |
+| `xlauncher login`, `logout` | Signs in with another Apple account, or forgets this one |
+| `xlauncher certificate cert.p12` | Saves your certificate as a file, for other programs |
 
-It never revokes a certificate. Go on using the tool you installed with: another one signs XLauncher under another name, which makes a second, empty XLauncher.
+**Every 7 days** Apple's free signature runs out. XLauncher renews itself once JIT is set up; otherwise connect the iPhone and run `xlauncher renew` before that. Never delete XLauncher: that deletes the apps in it.
 
-## Install it (Windows or Linux, with Impactor)
+**What it keeps:** your password goes only to Apple and is not saved. The sign-in token and your signing key stay in `~/.local/share/xlauncher` or `%LOCALAPPDATA%\xlauncher`: do not share them. It never revokes a certificate.
 
-You need a cable, about 15 minutes, and an Apple account. A second, unused Apple account is the careful choice.
+**Used another tool before?** Coming from xtool, it goes on with that sign-in and key. Coming from Impactor or others, sign in with the same Apple account, so it replaces the XLauncher you have. When Apple has no room for one more certificate, it says so and stops.
 
-1. **On the computer**, install [Impactor](https://github.com/claration/Impactor/releases/latest). On Windows, also install [iTunes](https://support.apple.com/en-us/106372) from Apple. On Linux, also install `usbmuxd`.
-2. Download `XLauncher.ipa` from this project's [releases](../../releases).
-3. Connect the iPhone, unlock it and tap **Trust**.
-4. In Impactor, sign in with your Apple account, drop `XLauncher.ipa` onto it and click **Install**.
-5. **On the iPhone**, go to Settings > General > **VPN & Device Management**, tap your account and trust it.
-6. Go to Settings > Privacy & Security > **Developer Mode**, turn it on and restart.
-7. In Impactor, use **Export P12**. Send that file to the iPhone, then choose it in XLauncher under **Import certificate** and leave the password empty. Delete the file afterwards: it contains your private key.
-
-Now tap **+** in XLauncher and pick an `.ipa`.
-
-> These steps follow Impactor's and LiveContainer's own guides. XLauncher itself has only been installed with xtool on Linux so far, so tell us if a step is different for you.
-
-**Every 7 days** Apple's free signature runs out. Connect the iPhone and repeat step 4 before that. Your apps and their data stay. XLauncher can remind you.
+> Tested on Linux with an iPhone 15 Pro Max. The Windows program was tested with the same iPhone through Wine, but `install.ps1` not yet on a real Windows PC, so tell us if something is different for you.
 
 ## Turn on JIT (optional)
 
 Emulators for newer consoles need this to run fast. You set it up once.
 
 1. **On the iPhone**, install [Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968). In XLauncher, open **Settings > JIT** and tap **Add the loopback profile**. Select `loopback.yaml` in Clash Mi and turn it on. It only lets the phone talk to itself.
-2. **On the computer**, open [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases/latest) with the iPhone connected. Choose **Remote pairing**, click **Create**, then **Save to file**.
-3. Send that file to the iPhone and import it in **Settings > JIT**. Never share it.
-4. Tap **Test JIT**. It should say **JIT is ready**.
-5. Touch and hold an app and turn on **Use JIT**. Known emulators, such as Manic EMU, Delta, PPSSPP and UTM, have it on already.
-6. To see whether JIT works, turn on **Settings > Developer**, then **Developer tools > Show stats**: apps then show JIT status, frame rate and memory. **Last JIT log** shows what the debugger did.
+2. The installer already paired the iPhone with itself. Only if **Settings > JIT** says that the pairing file is missing, run `xlauncher renew` on the computer.
+3. Tap **Test JIT**. It should say **JIT is ready**.
+4. Touch and hold an app and turn on **Use JIT**. Known emulators, such as Manic EMU, Delta, PPSSPP and UTM, have it on already.
+5. To see whether JIT works, turn on **Settings > Developer**, then **Developer tools > Show stats**: apps then show JIT status, frame rate and memory. **Last JIT log** shows what the debugger did.
 
 After that, just have Clash Mi on when you open the app. iOS lets JIT connect on Wi-Fi, or with Mobile Data off: away from Wi-Fi, XLauncher turns Mobile Data off while the app opens and on again right after, with the **XLauncher JIT** shortcut. Add it once with **Add XLauncher JIT shortcut** in **Settings > JIT**.
 
@@ -105,12 +107,12 @@ Claude gets only the iPhone's screen, not the computer's files. It sees everythi
 
 | Problem | Try this |
 |---|---|
-| "Untrusted Developer" | Step 5 above |
-| XLauncher will not open after a week | Install it again, step 4. Do not delete it: that deletes your apps' data |
-| "Could not sign the app" | Import the certificate again. It changes if another tool makes a new one |
+| "Untrusted Developer" | Trust your account: step 1 on the iPhone, above |
+| XLauncher will not open after a week | `xlauncher renew`. Do not delete it: that deletes your apps' data |
+| "Could not sign the app" | Run `xlauncher renew`: it hands XLauncher the certificate again. It changes if another tool makes a new one |
 | JIT: "The loopback VPN is off" | Turn on Clash Mi with `loopback.yaml`. Away from Wi-Fi, set up **Settings > JIT > Away from Wi-Fi**, or turn off Mobile Data while the app opens |
 | "Clash Mi is off" when you open an app | iOS cards need its VPN for each new card. Turn on Clash Mi with `loopback.yaml`, or tap **Open inside XLauncher**. If the VPN is on but another profile is selected, the message is the same |
-| JIT stopped after an iOS update | Make and import a new pairing file |
+| JIT stopped after an iOS update | Make a new pairing file with [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases/latest) (**Remote pairing**, **Create**, **Save to file**), send it to the iPhone and import it in **Settings > JIT**. Never share it |
 | An empty card opens before an app | The icon is from the **XLauncher icons** profile of an older version. Remove that profile in the Settings app under **General > VPN & Device Management**, then add the icons again in **Settings > Home Screen icons** |
 | An installation hangs | Go to the Home Screen and pause music playing in XLauncher, then try again |
 
@@ -134,6 +136,6 @@ On Linux, `./setup.sh` checks your tools, tells you how to install any that are 
 
 ## Thanks
 
-XLauncher is an interface and a set of additions around [LiveContainer](https://github.com/LiveContainer/LiveContainer), which does the hardest part. JIT uses [StikJIT](https://github.com/StikDebug/StikJIT) and [idevice](https://github.com/jkcoxson/idevice). Built with [xtool](https://github.com/xtool-org/xtool).
+XLauncher is an interface and a set of additions around [LiveContainer](https://github.com/LiveContainer/LiveContainer), which does the hardest part. The computer's `xlauncher` signs with [isideload](https://github.com/nab138/isideload). JIT uses [StikJIT](https://github.com/StikDebug/StikJIT) and [idevice](https://github.com/jkcoxson/idevice). Built with [xtool](https://github.com/xtool-org/xtool).
 
 Made by [Xmilon](https://github.com/Xmilon). Licensed under the [AGPL-3.0](LICENSE).

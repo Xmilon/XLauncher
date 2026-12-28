@@ -14,7 +14,7 @@ need swift "https://swift.org/install/linux/ (Arch: yay -S swift-bin)"
 need xtool "download the AppImage from https://github.com/xtool-org/xtool/releases, put it in your PATH as xtool, then run: xtool setup"
 need idevice_id "Arch: sudo pacman -S libimobiledevice usbmuxd | Debian/Ubuntu: sudo apt install libimobiledevice-utils usbmuxd | Fedora: sudo dnf install libimobiledevice-utils usbmuxd"
 need usbmuxd "same package list as idevice_id above"
-need cargo "only for tools/phone. Arch: sudo pacman -S rust | Debian/Ubuntu: sudo apt install cargo | Fedora: sudo dnf install cargo"
+need cargo "for tools/installer and tools/phone. Arch: sudo pacman -S rust | Debian/Ubuntu: sudo apt install cargo | Fedora: sudo dnf install cargo"
 for tool in python3 curl zip unzip openssl; do need "$tool" "Arch: sudo pacman -S $tool | Debian/Ubuntu: sudo apt install $tool | Fedora: sudo dnf install $tool"; done
 if [[ -d $HOME/.config/swiftpm/swift-sdks/darwin.artifactbundle ]]; then echo "ok    iOS SDK"; else echo "MISSING iOS SDK: run xtool setup (it needs Xcode.xip from Apple)"; missing=1; fi
 # build.sh calls Swift's own clang at this path, where Arch's swift-bin puts it.
@@ -54,11 +54,9 @@ answer=n
 [[ -f tools/local.env ]] && { read -rp "Install XLauncher.ipa now? Go to the iPhone's Home Screen first. [y/N] " answer || true; }
 if [[ $answer == [yY]* ]]; then
     . tools/local.env
-    # Closed stdin: xtool can never accept a prompt to revoke a certificate.
-    xtool install --usb --udid "$udid" XLauncher.ipa </dev/null
-    echo "Installed. First time? Run tools/export-certificate cert.p12 and import that file in XLauncher, then delete it."
+    XL_UDID=$udid cargo run --release --manifest-path tools/installer/Cargo.toml -- install XLauncher.ipa
 else
-    echo "Skipped. Later: xtool install --usb XLauncher.ipa </dev/null"
+    echo "Skipped. Later: cargo run --release --manifest-path tools/installer/Cargo.toml -- install XLauncher.ipa"
 fi
 step "6/6 VS Code extension (optional)"
 if command -v code >/dev/null && command -v npm >/dev/null; then

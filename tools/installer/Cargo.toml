@@ -1,0 +1,27 @@
+[package]
+name = "xlauncher"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Installs, updates and renews XLauncher on an iPhone, on Linux and Windows"
+
+[dependencies]
+apple-codesign-quick = "0.2"
+base64 = "0.22"
+hex = "0.4"
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "house_arrest", "afc", "installation_proxy", "remote_pairing"] }
+isideload = { version = "=1.0.2", default-features = false, features = ["install", "fs-storage", "tokio-mt"] }
+plist = "1.10"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
+rootcause = "0.13"
+rpassword = "7"
+rsa = "0.9"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "io-util"] }
+x509-cert = "0.2"
+
+[profile.release]
+strip = true
+lto = "thin"

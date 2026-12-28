@@ -12,7 +12,16 @@ enum AppleAuth {
     /// askCode is nil for a renewal in the background: when Apple wants a code then, the user has to sign in again.
     static func signIn(_ appleID: String, password: String, askCode: AskCode?) async throws -> DeveloperServices.Session {
         let user = appleID.lowercased() // Apple's SRP wants it in lowercase
-        var login = try await authenticate(user, password)
+        var login: Login
+        do { login = try await authenticate(user, password) } catch let error as GrandSlam.Failure where error.code == -22410 && askCode != nil {
+            // "Try again", says Apple about a machine that was made under other version numbers. A new one helps.
+            let old = Keychain.value("anisette", as: Anisette.Machine.self)
+            try Keychain.set("anisette", nil as Anisette.Machine?)
+            do { login = try await authenticate(user, password) } catch {
+                try? Keychain.set("anisette", old) // the token of before belongs to it
+                throw error
+            }
+        }
         if let kind = login.secondFactor {
             guard let askCode else { throw InstallError("Apple wants a code from your other devices. Sign in again in the Updater.") }
             try await confirm(kind, login, askCode)

@@ -18,8 +18,7 @@ vendor/fetch.sh                               # once: one library too big for gi
 cp tools/local.env.example tools/local.env    # once: fill in your iPhone and team
 ./build.sh                                    # makes XLauncher.ipa
 bash check/run.sh                             # tests
-xtool install --usb XLauncher.ipa </dev/null  # go to the Home Screen first, or it can hang
-tools/export-certificate certificate.p12      # import this in XLauncher, then delete it
+cargo run --release --manifest-path tools/installer/Cargo.toml -- install XLauncher.ipa
 ```
 
 ## Make an app for it
@@ -59,7 +58,7 @@ For generating code, see `Apps/Gloom/Sources/GloomCore/jit.c` and [StikJIT's gui
 | `vendor/` | LiveContainer, repackaged by `prepare.sh`, and StikJIT |
 | `tools/phone` | Controls an iPhone over USB |
 | `tools/vscode/` | The VS Code extension that runs apps on the iPhone, shows its screen and the app's output |
-| `tools/xlauncher` | Installs, updates and renews a release from a Linux terminal, without building |
+| `tools/installer/` | `xlauncher`, the computer's program: signs in, signs, installs, renews. `install.sh` and `install.ps1` download it from the release |
 | `tools/renew/` | Signs again whenever the iPhone is plugged in |
 | `check/` | Tests that run on the PC |
 
@@ -109,7 +108,22 @@ systemctl --user daemon-reload
 systemctl --user enable --now xlauncher-renew.path xlauncher-renew.timer
 ```
 
-`renew.sh` expects the xtool to sign with (1.26 or newer) in `~/xtool-alt/squashfs-root/AppRun` or `~/.local/bin/xtool`. xtool keeps the signing key in `~/.config/xtool/data/TEAM_ID`. Back that file up: without it xtool wants to revoke the certificate to make a new one, says "Cancelled." and exits 0. `renew.sh` counts that as failed.
+`renew.sh` runs `~/.local/bin/xlauncher`: put it there with `install.sh`, or build it (`cargo build --release` in `tools/installer`) and copy it.
+
+## The computer's program
+
+`tools/installer` is one Rust program for Linux and Windows on top of [isideload](https://github.com/nab138/isideload) (sign-in, certificates, signing) and [idevice](https://github.com/jkcoxson/idevice) (USB). `apple.rs` is the account, `phone.rs` the iPhone, `main.rs` the commands. It has its own flow instead of isideload's `install_app`, for these reasons:
+
+- **The bundle ID stays** what the installed XLauncher has, `XTL-TEAM.com.example.XLauncher` for a new one. Another ID makes a second, empty XLauncher. When the installed one belongs to another team, it stops.
+- **App IDs and profiles** come from the JSON API and have xtool's names, as on the iPhone (below).
+- **Each part gets only its own Keychain group**, as from xtool. With LiveContainer's list of groups in front, new logins would land in another group and be gone after a renewal on the iPhone.
+- **It never revokes**: it looks for the certificate by its key, asks for a new one only when there is none, and stops when Apple has no room.
+- **A sign-in starts with a new anisette machine.** For one that was made under other version numbers Apple answers -22410, "Try again". Saved tokens go on working with theirs. For an account that does not exist Apple answers -1, "Unexpected response from IDMS Server".
+- **Some anisette servers answer and still cannot make a machine** (502), so it tries each until one really works.
+
+Its data is in `~/.local/share/xlauncher` (`%LOCALAPPDATA%\xlauncher`): the token, the anisette machine, the signing key and the last `.ipa`. The first time it takes these over from xtool (`~/.config/xtool/data`) when they are there, so both use one certificate. After an install it writes `certificate.p12`, `pc-signin.json` and, when there is none, `pairing.plist` into `Library/XLauncher`; `Launcher.activate` takes the first two in and deletes them.
+
+`XL_UDID` picks one of several iPhones. To test the Windows build on Linux: `socat TCP-LISTEN:27015,bind=127.0.0.1,fork UNIX-CONNECT:/var/run/usbmuxd`, then run the `.exe` with Wine.
 
 ## Releases and the updater
 
@@ -132,7 +146,7 @@ Signed in (Updater > **Automatic renewal**), XLauncher renews itself when its pr
 
 **"Your account information was entered incorrectly" (-20970) with the right password**: since 25 December 2026 Apple turns down a sign-in that does not name the app it is for. `GrandSlam.swift` sends `capp`, and `AppleAuth.swift` the headers `X-Apple-Client-App-Name` and `X-Apple-I-SRL-NO`. xtool does so from 1.27.0; an older one still works while its saved sign-in lasts.
 
-**The helper servers** in `Anisette.servers` are down at times, each on its own, but they share their machines: an identity made on one works on all. So XLauncher takes the first that answers, and `tools/renew/renew.sh` and `tools/xlauncher` do the same for xtool. A server set under **Advanced** is used alone. `mac-ani.jkcoxson.com` does not share them (-45061).
+**The helper servers** in `Anisette.servers` are down at times, each on its own, but they share their machines: an identity made on one works on all. So XLauncher takes the first that answers, and `xlauncher` does the same. A server set under **Advanced** is used alone. `mac-ani.jkcoxson.com` does not share them (-45061).
 
 The password, the token and the anisette identity live in the Keychain (this device only). Apple keeps changing what it accepts from non-Apple clients, so the helper server, `X-MMe-Client-Info`, `User-Agent` and `Content-Type` can be changed under **Advanced** without a new build. `check/run.sh` tests the SRP math against a vector made separately in Python, and the request and answer handling; nothing on the PC talks to Apple.
 

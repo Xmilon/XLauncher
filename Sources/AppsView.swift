@@ -51,7 +51,7 @@ struct AppsView: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("One step left", systemImage: "signature").font(.title3.bold())
-            Text("Import your signing certificate, so iOS lets XLauncher run the apps you install.").font(.subheadline).foregroundStyle(.secondary)
+            Text("Import your signing certificate, so iOS lets XLauncher run the apps you install. Or run xlauncher renew on the computer, which does it for you.").font(.subheadline).foregroundStyle(.secondary)
             Button("Import certificate") { launcher.importsCertificate = true }.buttonStyle(.glassProminent)
         }
         .card()
