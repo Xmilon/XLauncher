@@ -7,11 +7,25 @@ import Foundation
 /// never the Apple account or the password: those go straight to Apple.
 enum Anisette {
     static let serverKey = "anisetteServer"
-    static let defaultServer = "https://new.ani.sidestore.io"
+    /// These run the same software, and a machine set up on one works on all of them (checked 2026-12-28: same machine ID back).
+    /// Each is down now and then, so the next one is asked. mac-ani.jkcoxson.com refuses their machines (-45061).
+    static let servers = ["https://ani.iloader.app", "https://ani.sidestore.io", "https://ani.sidestore.app", "https://ani.sidestore.zip",
+                          "https://ani.846969.xyz", "https://new.ani.sidestore.io"]
 
-    static var server: URL {
+    /// The user's own server from Advanced, or nil.
+    private static var ownServer: String? {
         let text = UserDefaults.standard.string(forKey: serverKey)?.trimmingCharacters(in: .whitespaces) ?? ""
-        return URL(string: text).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: defaultServer)!
+        return URL(string: text)?.scheme == nil ? nil : text
+    }
+
+    /// Asks one server after the other until one answers. Apple's own refusals are not the server's fault and end it.
+    private static func firstWorking<T>(_ servers: [String], _ ask: (URL) async throws -> T) async throws -> T {
+        var last: Error = InstallError("No helper server is set.")
+        for server in servers {
+            do { return try await ask(URL(string: server)!) } catch let error as GrandSlam.Failure { throw error } catch { last = error }
+            try Task.checkCancellation()
+        }
+        throw InstallError("No helper server works right now. Try again later, or set another under Advanced. (\(last.localizedDescription))")
     }
 
     /// Kept in the Keychain. Apple trusts this machine after the first two-factor code; a new one needs another code.
@@ -28,33 +42,37 @@ enum Anisette {
     /// Headers for one request. They hold a one-time password, so get new ones for every request.
     static func headers() async throws -> [String: String] {
         let machine = try await machine()
-        var request = URLRequest(url: server.appending(path: "v3/get_headers"), timeoutInterval: 30)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["identifier": machine.identifier.base64EncodedString(),
-                                                                         "adi_pb": machine.adiPb.base64EncodedString()])
-        let answer = try await json(request)
-        guard let otp = answer["X-Apple-I-MD"] as? String, let machineID = answer["X-Apple-I-MD-M"] as? String else {
-            throw InstallError("The helper server did not answer: \(answer["message"] as? String ?? "no anisette data"). Change it under Advanced, or try later.")
+        let body = try JSONSerialization.data(withJSONObject: ["identifier": machine.identifier.base64EncodedString(), "adi_pb": machine.adiPb.base64EncodedString()])
+        let (answer, otp, machineID) = try await firstWorking(servers.contains(machine.server) ? servers : [machine.server]) { server in
+            var request = URLRequest(url: server.appending(path: "v3/get_headers"), timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            let answer = try await json(request)
+            guard let otp = answer["X-Apple-I-MD"] as? String, let machineID = answer["X-Apple-I-MD-M"] as? String else {
+                throw InstallError(answer["message"] as? String ?? "no anisette data")
+            }
+            return (answer, otp, machineID)
         }
         let identity = ClientIdentity.current()
         return ["X-Apple-I-MD": otp, "X-Apple-I-MD-M": machineID, "X-Apple-I-MD-RINFO": answer["X-Apple-I-MD-RINFO"].map { "\($0)" } ?? machine.routingInfo,
                 "X-Apple-I-MD-LU": machine.localUserID, "X-Mme-Device-Id": machine.id.uuidString, "X-MMe-Client-Info": identity.clientInfo,
+                "X-Apple-Client-App-Name": GrandSlam.clientApp, "X-Apple-I-SRL-NO": GrandSlam.serialNumber,
                 "X-Apple-I-Client-Time": Date.now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeZone(separator: .omitted)),
                 "X-Apple-Locale": GrandSlam.locale, "X-Apple-I-TimeZone": TimeZone.current.abbreviation() ?? "UTC"]
     }
 
-    /// The stored machine, or a new one when there is none or the server changed.
+    /// The stored machine, or a new one when there is none or the user chose another server.
     private static func machine() async throws -> Machine {
-        if let machine = Keychain.value("anisette", as: Machine.self), machine.server == server.absoluteString { return machine }
-        let machine = try await provision()
+        if let machine = Keychain.value("anisette", as: Machine.self), ownServer == nil || machine.server == ownServer { return machine }
+        let machine = try await firstWorking(ownServer.map { [$0] } ?? servers) { try await provision(on: $0) }
         try Keychain.set("anisette", machine)
         return machine
     }
 
     /// Apple and the server meet through us: Apple's provisioning answers go to the server over a WebSocket, and back.
-    private static func provision() async throws -> Machine {
-        let id = UUID(), server = server
+    private static func provision(on server: URL) async throws -> Machine {
+        let id = UUID()
         let start = try await mid(GrandSlam.startProvisioning, [:], id: id)
         guard let spim = start["spim"] as? String else { throw InstallError("Apple did not start the machine setup.") }
         var components = URLComponents(url: server.appending(path: "v3/provisioning_session"), resolvingAgainstBaseURL: false)!
@@ -84,7 +102,8 @@ enum Anisette {
         request.httpMethod = "POST"
         request.httpBody = try GrandSlam.provisioningBody(fields)
         for (key, value) in ["Content-Type": identity.contentType, "User-Agent": identity.userAgent, "Accept-Language": "en_US",
-                             "X-Apple-I-MD-LU": localUserID(id), "X-Mme-Device-Id": id.uuidString, "X-MMe-Client-Info": identity.clientInfo] {
+                             "X-Apple-I-MD-LU": localUserID(id), "X-Mme-Device-Id": id.uuidString, "X-MMe-Client-Info": identity.clientInfo,
+                             "X-Apple-Client-App-Name": GrandSlam.clientApp, "X-Apple-I-SRL-NO": GrandSlam.serialNumber] {
             request.setValue(value, forHTTPHeaderField: key)
         }
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)

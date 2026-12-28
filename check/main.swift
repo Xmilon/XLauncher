@@ -314,6 +314,7 @@ func plist(_ data: Data) -> [String: Any] { try! PropertyListSerialization.prope
 let initBody = plist(try GrandSlam.body("init", user: "a@b.c", anisette: ["X-Apple-I-MD": "otp"], ["ps": GrandSlam.protocols, "A2k": Data([1])]))
 let initRequest = initBody["Request"] as! [String: Any]
 precondition(initRequest["o"] as? String == "init" && initRequest["u"] as? String == "a@b.c" && initRequest["A2k"] as? Data == Data([1]))
+precondition((initRequest["cpd"] as! [String: Any])["capp"] as? String == "Xcode")
 precondition((initRequest["cpd"] as! [String: Any])["X-Apple-I-MD"] as? String == "otp" && (initBody["Header"] as! [String: Any])["Version"] as? String == "1.0.1")
 func answer(_ response: [String: Any]) -> Data { try! PropertyListSerialization.data(fromPropertyList: ["Response": response], format: .xml, options: 0) }
 let answered = try GrandSlam.response(answer(["Status": ["ec": 0, "au": "trustedDeviceSecondaryAuth"], "sp": "s2k"]))
@@ -332,21 +333,34 @@ precondition(ClientIdentity.current(identityDefaults).contentType == "text/x-xml
 
 // Developer services: requests, answers and the choices renewal makes
 let services = DeveloperServices(session: .init(adsid: "ds", token: "tk", expiry: .now), team: "TEAM") { [:] }
-let profileRequest = try services.request("ios/downloadTeamProvisioningProfile.action", ["appIdId": "A1", "DTDK_Platform": "ios"], anisette: ["X-Apple-I-MD": "otp"])
-precondition(profileRequest.url?.absoluteString == "https://developerservices2.apple.com/services/QH65B2/ios/downloadTeamProvisioningProfile.action?clientId=XABBG36SBA")
-let profileBody = plist(profileRequest.httpBody!)
-precondition(profileBody["teamId"] as? String == "TEAM" && profileBody["appIdId"] as? String == "A1" && profileBody["protocolVersion"] as? String == "QH65B2")
-precondition(profileRequest.value(forHTTPHeaderField: "X-Apple-GS-Token") == "tk" && profileRequest.value(forHTTPHeaderField: "X-Apple-I-MD") == "otp")
+let deviceRequest = try services.request("ios/addDevice.action", ["deviceNumber": "U1", "DTDK_Platform": "ios"], anisette: ["X-Apple-I-MD": "otp"])
+precondition(deviceRequest.url?.absoluteString == "https://developerservices2.apple.com/services/QH65B2/ios/addDevice.action?clientId=XABBG36SBA")
+let deviceBody = plist(deviceRequest.httpBody!)
+precondition(deviceBody["teamId"] as? String == "TEAM" && deviceBody["deviceNumber"] as? String == "U1" && deviceBody["protocolVersion"] as? String == "QH65B2")
+precondition(deviceRequest.value(forHTTPHeaderField: "X-Apple-GS-Token") == "tk" && deviceRequest.value(forHTTPHeaderField: "X-Apple-I-MD") == "otp")
+func json(_ data: Data?) -> [String: Any] { try! JSONSerialization.jsonObject(with: data!) as! [String: Any] }
+let listRequest = try services.jsonRequest("GET", "profiles", ["filter[name]": "XTL profile A1"], body: nil, anisette: [:])
+precondition(listRequest.url?.absoluteString == "https://developerservices2.apple.com/services/v1/profiles" && listRequest.httpMethod == "POST")
+precondition(listRequest.value(forHTTPHeaderField: "X-HTTP-Method-Override") == "GET" && json(listRequest.httpBody)["urlEncodedQueryParams"] as? String == "filter%5Bname%5D=XTL%20profile%20A1&teamId=TEAM")
+let newRequest = try services.jsonRequest("POST", "profiles", [:], body: ["type": "profiles", "attributes": ["name": "x"]], anisette: [:])
+let newAttributes = (json(newRequest.httpBody)["data"] as! [String: Any])["attributes"] as! [String: Any]
+precondition(newAttributes["teamId"] as? String == "TEAM" && newAttributes["name"] as? String == "x" && newRequest.value(forHTTPHeaderField: "X-HTTP-Method-Override") == nil)
+let jsonIDs = try DeveloperServices.jsonAnswer(Data(#"{"data":[{"id":"A1","attributes":{"identifier":"com.x.app"}},{"id":"A2","attributes":{"identifier":"com.x.app.Widget"}},{"id":"A3"}]}"#.utf8), status: 200)
+let made = try DeveloperServices.jsonAnswer(Data(#"{"data":{"id":"P","attributes":{"profileContent":"Aw=="}}}"#.utf8), status: 201)
+let deleted = try DeveloperServices.jsonAnswer(Data(), status: 204)
+precondition(DeveloperServices.profile(made) == Data([3]) && deleted.isEmpty)
+do { _ = try DeveloperServices.jsonAnswer(Data(#"{"errors":[{"detail":"There are no current IOS devices"}]}"#.utf8), status: 409); preconditionFailure() } catch let error as DeveloperServices.Failure {
+    precondition(error.code == 409 && error.message.contains("no current IOS devices") && !error.sessionExpired)
+}
+do { _ = try DeveloperServices.jsonAnswer(Data("<html>".utf8), status: 200); preconditionFailure() } catch is DeveloperServices.Failure {}
 func servicesAnswer(_ keys: [String: Any]) throws -> [String: Any] {
     try DeveloperServices.answer(PropertyListSerialization.data(fromPropertyList: keys, format: .xml, options: 0), status: 200)
 }
-let listed = try servicesAnswer(["resultCode": 0, "teams": [["teamId": "T1", "name": "Me"]], "devices": [["deviceNumber": "UDID1", "name": "iPhone"]],
-    "certificates": [["serialNumber": "0A1B", "certContent": Data([7]), "name": "dev"], ["serialNum": "FF"]],
-    "appIds": [["appIdId": "A1", "identifier": "com.x.app"], ["appIdId": "A2", "identifier": "com.x.app.Widget"], ["name": "broken"]],
-    "provisioningProfile": ["encodedProfile": Data([3])]])
-precondition(DeveloperServices.teams(listed) == [.init(id: "T1", name: "Me")] && DeveloperServices.devices(listed) == [.init(udid: "UDID1", name: "iPhone")])
+let listed = try servicesAnswer(["resultCode": 0, "teams": [["teamId": "T1", "name": "Me"]], "devices": [["deviceId": "D1", "deviceNumber": "UDID1", "name": "iPhone"]],
+    "certificates": [["certificateId": "C1", "serialNumber": "0A1B", "certContent": Data([7]), "name": "dev"], ["serialNum": "FF"]]])
+precondition(DeveloperServices.teams(listed) == [.init(id: "T1", name: "Me")] && DeveloperServices.devices(listed) == [.init(id: "D1", udid: "UDID1", name: "iPhone")])
 let certificates = DeveloperServices.certificates(listed)
-precondition(certificates.count == 2 && DeveloperServices.profile(listed) == Data([3]) && DeveloperServices.appIDs(listed).count == 2)
+precondition(certificates.count == 2 && certificates[0].id == "C1" && DeveloperServices.appIDs(jsonIDs).count == 2)
 precondition(DeveloperServices.certificate(certificates, der: Data([7]), serial: "nope")?.name == "dev")
 precondition(DeveloperServices.certificate(certificates, der: Data([8]), serial: "00ff")?.serial == "FF")
 precondition(DeveloperServices.certificate(certificates, der: Data([8]), serial: "AB") == nil && DeveloperServices.sameSerial("0a1b", "A1B"))
@@ -354,10 +368,10 @@ do { _ = try servicesAnswer(["resultCode": 8201, "userString": "No such App ID"]
     precondition(error.code == 8201 && error.message == "No such App ID" && !error.sessionExpired)
 }
 do { _ = try DeveloperServices.answer(Data(), status: 401); preconditionFailure() } catch let error as DeveloperServices.Failure { precondition(error.sessionExpired) }
-let mapped = try DeveloperServices.appIDs(for: ["com.x.app", "com.x.app.Widget"], in: DeveloperServices.appIDs(listed))
+let mapped = try DeveloperServices.appIDs(for: ["com.x.app", "com.x.app.Widget"], in: DeveloperServices.appIDs(jsonIDs))
 precondition(mapped["com.x.app.Widget"]?.id == "A2")
-await mustFail { _ = try DeveloperServices.appIDs(for: ["com.x.app.LiveProcess"], in: DeveloperServices.appIDs(listed)) }
-precondition(DeveloperServices.missingDevices(["udid1", "UDID2"], team: [.init(udid: "UDID1", name: "")]) == ["UDID2"])
+await mustFail { _ = try DeveloperServices.appIDs(for: ["com.x.app.LiveProcess"], in: DeveloperServices.appIDs(jsonIDs)) }
+precondition(DeveloperServices.missingDevices(["udid1", "UDID2"], team: [.init(id: "D1", udid: "UDID1", name: "")]) == ["UDID2"])
 
 // When to renew: under 2 days left, at most once a day
 let renewal = SigningInfo(profile: Data(plist.utf8))!

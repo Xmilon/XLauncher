@@ -19,7 +19,7 @@ struct AutoRenewalCard: View {
                 }
                 if let step = renewal.step {
                     ProgressView { Text(step) }
-                } else if let error = renewal.lastError {
+                } else if let error = renewal.lastError, signing.map({ $0.signed < renewal.lastTry ?? .distantFuture }) ?? true { // not one from before the last renewal, which ends XLauncher
                     Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
                 }
                 HStack {
@@ -53,11 +53,11 @@ private struct AdvancedRenewalSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            field("Helper server (anisette)", Anisette.defaultServer, $server)
+            field("Helper server (anisette)", Anisette.servers[0], $server)
             field("X-MMe-Client-Info", ClientIdentity.standard.clientInfo, $clientInfo)
             field("User-Agent", ClientIdentity.standard.userAgent, $userAgent)
             field("Content-Type", ClientIdentity.standard.contentType, $contentType)
-            Text("Empty uses the default shown. A new helper server means Apple sends a new code. You can run your own: search for anisette-v3-server.")
+            Text("Empty uses the default shown, and several others when it is down. Your own helper server means Apple sends a new code. You can run your own: search for anisette-v3-server.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.top, 8)

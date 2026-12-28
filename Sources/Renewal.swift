@@ -145,23 +145,25 @@ import UserNotifications
         guard let team = services.team, try await services.teams().contains(where: { $0.id == team }) else {
             throw InstallError("This is not the Apple account that signed XLauncher. Sign out and sign in with that one.")
         }
-        guard DeveloperServices.certificate(try await services.certificates(), der: der, serial: serial) != nil else {
+        guard let certificate = DeveloperServices.certificate(try await services.certificates(), der: der, serial: serial) else {
             throw InstallError("""
                 The certificate XLauncher signs with is no longer on your Apple account, probably because the PC made a new one. \
                 Export it again on the PC (tools/export-certificate) and import it under Import certificate. \
                 XLauncher never makes a certificate itself: that would stop the PC's.
                 """)
         }
-        let missing = DeveloperServices.missingDevices(signing.devices ?? [], team: try await services.devices())
+        var devices = try await services.devices()
+        let missing = DeveloperServices.missingDevices(signing.devices ?? [], team: devices)
         if !missing.isEmpty {
             // With one device in the profile, it is this iPhone: put it back. With more, there is no telling which one this is.
             guard missing.count == 1, signing.devices?.count == 1 else { throw InstallError("Some devices were removed from your Apple account. Install from the PC once.") }
             try await services.addDevice(missing[0], name: await MainActor.run { UIDevice.current.name })
+            devices = try await services.devices()
         }
         let appIDs = try DeveloperServices.appIDs(for: Array(Set(parts.values)), in: try await services.appIDs())
         var profiles: [String: Data] = [:]
         for (part, bundleID) in parts {
-            let profile = try await services.profile(for: appIDs[bundleID]!)
+            let profile = try await services.newProfile(for: appIDs[bundleID]!, devices: devices, certificate: certificate)
             guard let info = SigningInfo(profile: profile), info.expires > signing.expires else { throw InstallError("Apple's new profile for \(bundleID) is not newer.") }
             guard info.certificates?.contains(der) == true else { throw InstallError("Apple's new profile for \(bundleID) does not include XLauncher's certificate.") }
             profiles[part] = profile

@@ -108,7 +108,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now xlauncher-renew.path xlauncher-renew.timer
 ```
 
-`renew.sh` expects the xtool to sign with in `~/xtool-alt/squashfs-root/AppRun` or `~/.local/bin/xtool`.
+`renew.sh` expects the xtool to sign with (1.26 or newer) in `~/xtool-alt/squashfs-root/AppRun` or `~/.local/bin/xtool`. xtool keeps the signing key in `~/.config/xtool/data/TEAM_ID`. Back that file up: without it xtool wants to revoke the certificate to make a new one, says "Cancelled." and exits 0. `renew.sh` counts that as failed.
 
 ## Releases and the updater
 
@@ -126,6 +126,12 @@ Release builds carry our own apps (`Apps/*`) in `TestApps`. XLauncher installs e
 ## Renewing on the iPhone
 
 Signed in (Updater > **Automatic renewal**), XLauncher renews itself when its profile has under 2 days left, at most once a day, when it comes to the front or gets background time (`Renewal.swift`). It signs in like Xcode (`AppleAuth.swift`, SRP in `SRP.swift` on `vendor/BigUInt.swift`), gets anisette data from a helper server (`Anisette.swift`, anisette-v3), asks Xcode's developer services (`DeveloperServices.swift`) for fresh profiles of the App IDs this install already has, and installs a copy of itself with them through `SelfUpdate`. It checks first that the imported certificate is still on the account and in the new profiles. It never creates App IDs or certificates and never revokes one; when the certificate is gone, re-import it from the PC.
+
+**App IDs and profiles come from the JSON API** (`services/v1`), as in xtool. The older plist API stops listing a free account's App IDs 7 days after they were made, and gives no more profiles for them, although they still exist and work. The iPhone also leaves the team after 7 days: `Renewal.swift` adds it again, and `newProfile` waits, as Apple answers "There are no current IOS devices on this team" (409) for some seconds after that. The profile keeps xtool's name, `XTL profile ID`, so the PC and the iPhone replace each other's.
+
+**"Your account information was entered incorrectly" (-20970) with the right password**: since 25 December 2026 Apple turns down a sign-in that does not name the app it is for. `GrandSlam.swift` sends `capp`, and `AppleAuth.swift` the headers `X-Apple-Client-App-Name` and `X-Apple-I-SRL-NO`. xtool does so from 1.27.0; an older one still works while its saved sign-in lasts.
+
+**The helper servers** in `Anisette.servers` are down at times, each on its own, but they share their machines: an identity made on one works on all. So XLauncher takes the first that answers, and `tools/renew/renew.sh` and `tools/xlauncher` do the same for xtool. A server set under **Advanced** is used alone. `mac-ani.jkcoxson.com` does not share them (-45061).
 
 The password, the token and the anisette identity live in the Keychain (this device only). Apple keeps changing what it accepts from non-Apple clients, so the helper server, `X-MMe-Client-Info`, `User-Agent` and `Content-Type` can be changed under **Advanced** without a new build. `check/run.sh` tests the SRP math against a vector made separately in Python, and the request and answer handling; nothing on the PC talks to Apple.
 

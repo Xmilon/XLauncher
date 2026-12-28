@@ -12,6 +12,10 @@ enum GrandSlam {
     static let finishProvisioning = URL(string: "https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning")!
     static let protocols = ["s2k", "s2k_fo"]
     static let xcodeApp = "com.apple.gs.xcode.auth"
+    /// Since 2026-12-25 Apple refuses a sign-in that does not name its app, and says the password is wrong (-20970).
+    static let clientApp = "Xcode"
+    /// Without any serial number Apple answers "possible environment mismatch" (-29004). The one xtool sends too.
+    static let serialNumber = "C02000000000"
 
     struct Failure: LocalizedError {
         let code: Int
@@ -21,7 +25,7 @@ enum GrandSlam {
 
     /// One operation (init, complete, apptokens). Apple's own client sends the anisette headers inside it too.
     static func body(_ operation: String, user: String, anisette: [String: String], _ fields: [String: Any]) throws -> Data {
-        var client: [String: Any] = ["bootstrap": true, "icscrec": true, "pbe": false, "prkgen": true, "svct": "iCloud", "loc": locale]
+        var client: [String: Any] = ["bootstrap": true, "icscrec": true, "pbe": false, "prkgen": true, "svct": "iCloud", "capp": clientApp, "loc": locale]
         client.merge(anisette) { $1 }
         var request: [String: Any] = ["o": operation, "u": user, "cpd": client]
         request.merge(fields) { $1 }

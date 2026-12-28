@@ -6,6 +6,7 @@ project=$(cd "$(dirname "$0")/../.." && pwd)
 . "$project/tools/local.env" # udid, app
 state=$HOME/.local/state/xlauncher-renew
 day=86400
+set -o pipefail
 mkdir -p "$state"
 
 # Seconds since the state file was touched; huge when it does not exist.
@@ -23,11 +24,23 @@ connected() {
 # iOS does not replace XLauncher while one of its apps runs in the background, such as music. This file closes them.
 container() { timeout 30 afcclient -u "$udid" --container "$app" -- "$@" >/dev/null 2>&1; }
 
+# xtool asks a helper server for Apple's machine data. These share their machines (Sources/Anisette.swift), and one or
+# another is always down, so take the first that answers. Needs xtool 1.26 or newer.
+pick_server() {
+    local server
+    for server in https://ani.iloader.app https://ani.sidestore.{io,app,zip} https://ani.846969.xyz https://new.ani.sidestore.io; do
+        [[ $(curl -sf -m 8 "$server/v3/client_info") == *client_info* ]] && { export XTL_OMNISETTE_URL=$server; return; }
+    done
+}
+
 install() {
+    pick_server
     container put -f /dev/null /Library/XLauncher/installing && sleep 4 # Guest/Install.m quits after 3 s
     for xtool in "$HOME/xtool-alt/squashfs-root/AppRun" "$HOME/.local/bin/xtool"; do
-        # Closed stdin: never auto-accept a prompt to revoke a certificate.
-        timeout 300 "$xtool" install --usb --udid "$udid" "$1" </dev/null && { container rm /Library/XLauncher/installing; return 0; }
+        # Closed stdin: never auto-accept a prompt to revoke a certificate. xtool then says "Cancelled." and still exits 0.
+        # It asks when its copy of the signing key is gone: ~/.config/xtool/data/TEAM_ID.
+        timeout 300 "$xtool" install --usb --udid "$udid" "$1" </dev/null 2>&1 | tee "$state/install.log" &&
+            ! grep -q 'must be revoked\|Cancelled' "$state/install.log" && { container rm /Library/XLauncher/installing; return 0; }
     done
     container rm /Library/XLauncher/installing
     return 1

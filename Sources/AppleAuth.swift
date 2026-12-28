@@ -96,7 +96,8 @@ enum AppleAuth {
         var request = URLRequest(url: GrandSlam.service, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.httpBody = try GrandSlam.body(name, user: user, anisette: try await Anisette.headers(), fields)
-        for (key, value) in ["Content-Type": identity.contentType, "X-MMe-Client-Info": identity.clientInfo, "Accept": "*/*", "User-Agent": identity.userAgent] {
+        for (key, value) in ["Content-Type": identity.contentType, "X-MMe-Client-Info": identity.clientInfo, "Accept": "*/*", "User-Agent": identity.userAgent,
+                             "X-Apple-Client-App-Name": GrandSlam.clientApp, "X-Apple-I-SRL-NO": GrandSlam.serialNumber] {
             request.setValue(value, forHTTPHeaderField: key)
         }
         return try GrandSlam.response(try await send(request))
@@ -123,11 +124,16 @@ enum AppleAuth {
     }
 
     /// A new connection every time: Apple's sign-in service drops reused ones (AltSign #52).
+    /// It also answers 503 now and then for no reason, so that is asked again, as xtool does.
     private static func send(_ request: URLRequest) async throws -> Data {
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var data = Data(), status = 503
+        for attempt in 0..<5 where status == 503 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(400 << attempt)) }
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            let (answer, response) = try await session.data(for: request)
+            (data, status) = (answer, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
         guard (200..<300).contains(status) else {
             throw InstallError(status == 503 ? "Apple's sign-in is busy (HTTP 503). It often works again 30 minutes later." : "Apple answered with HTTP \(status).")
         }
