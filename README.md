@@ -38,7 +38,25 @@ A free Apple account lets you have three apps of your own on an iPhone. XLaunche
 
 Tested on an iPhone 15 Pro Max with iOS 27.2. It needs iOS 26 or later.
 
-## Install it (Windows or Linux)
+## Install it (Linux, one line)
+
+You need a cable and an Apple account. A second, unused Apple account is the careful choice. Connect the iPhone, unlock it, tap **Trust**, and run:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Xmilon/XLauncher/main/tools/xlauncher)" xlauncher install
+```
+
+It says what is missing on your computer, downloads [xtool](https://github.com/xtool-org/xtool) and XLauncher's newest release, asks for your Apple account and installs. Then it lists the few steps on the iPhone. After that:
+
+| Command | What it does |
+|---|---|
+| `xlauncher update` | Installs the newest version. Your apps and their data stay |
+| `xlauncher renew` | 7 more days for the version you have |
+| `xlauncher certificate cert.p12` | Makes the file for **Import certificate** |
+
+It never revokes a certificate. Go on using the tool you installed with: another one signs XLauncher under another name, which makes a second, empty XLauncher.
+
+## Install it (Windows or Linux, with Impactor)
 
 You need a cable, about 15 minutes, and an Apple account. A second, unused Apple account is the careful choice.
 

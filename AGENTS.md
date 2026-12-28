@@ -12,7 +12,7 @@ You are helping someone install, use or develop XLauncher: an iPhone app that ru
 
 ## Install for a user (Windows or Linux)
 
-Follow "Install it" in [README.md](README.md). The user does the clicks in [Impactor](https://github.com/claration/Impactor/releases/latest) and on the iPhone; you tell them what to click and check what you can. On Linux, `idevice_id -l` shows whether the iPhone is connected and trusted.
+On Linux, `tools/xlauncher install` does the computer's part; the user types their Apple account into it themselves. Test it with `bash check/xlauncher.sh`. On Windows, follow "Install it" in [README.md](README.md). The user does the clicks in [Impactor](https://github.com/claration/Impactor/releases/latest) and on the iPhone; you tell them what to click and check what you can. On Linux, `idevice_id -l` shows whether the iPhone is connected and trusted.
 
 ## Install as a developer (Linux)
 

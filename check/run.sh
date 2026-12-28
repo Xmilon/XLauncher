@@ -9,6 +9,7 @@ swiftc -g Sources/{Storage,LauncherState,SigningInfo,ThemeColor,AppLink,IPAApp,I
     vendor/BigUInt.swift "$work/AppBackup.swift" Sources/Tweaks.swift check/main.swift -o "$work/check"
 "$work/check"
 bash check/renew.sh
+bash check/xlauncher.sh
 python3 check/phone_mcp.py
 python3 check/agent.py
 if command -v node >/dev/null; then node --test tools/vscode/test/; fi

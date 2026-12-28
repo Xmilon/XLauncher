@@ -59,6 +59,7 @@ For generating code, see `Apps/Gloom/Sources/GloomCore/jit.c` and [StikJIT's gui
 | `vendor/` | LiveContainer, repackaged by `prepare.sh`, and StikJIT |
 | `tools/phone` | Controls an iPhone over USB |
 | `tools/vscode/` | The VS Code extension that runs apps on the iPhone, shows its screen and the app's output |
+| `tools/xlauncher` | Installs, updates and renews a release from a Linux terminal, without building |
 | `tools/renew/` | Signs again whenever the iPhone is plugged in |
 | `check/` | Tests that run on the PC |
 
